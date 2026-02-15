@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.2.0_2025-06-19";
+const char *VERSION = "1.2.1_2026-02-19";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -46,42 +46,56 @@ typedef struct badblocks_t {
 
 /* Print help text */
 void help(const int r) {
-	printf("\n              000\n");
-	printf("              000\n");
-	printf("              000\n");
-	printf("00000000  0000000\n");
-	printf("   0000  0000 000\n");
-	printf("  0000   000  000\n");
-	printf(" 0000    0000 000\n");
-	printf("00000000  0000000 for Windows\n\n");
-	printf("v%s\n\n", VERSION);
-	printf("Wipe drive or file\n\n");
-	printf("Usage:\n");
-	printf("zd-win.exe [OPTIONS] TARGET \n");
-	printf("(or zd-win.exe -h for this help)\n\n");
-	printf("TARGET:\n");
-	printf("    Physical drive/file\n\n");
-	printf("OPTIONS (optional):\n");
-	printf("    -a : overwrite all bytes, do not check if already wiped\n");
-	printf("    -b BLOCK_SIZE : block size for read and write (default is 4096)\n");
-	printf("    -f VALUE : write this byte given in hex instead of 0\n");
-	printf("    -m MAX_BAD_BLOCKS : abort after bad blocks (default is 200)\n");
-	printf("    -r MAX_RETRIES : maximum retries after read or write error (default is 200)\n");
-	printf("    -v : verify, do not wipe\n");
-	printf("    -x : Two pass wipe (1st pass writes random bytes)\n\n");
-	printf("Bad blocks will be listed as offset/[rwu]:\n");
-	printf("    r: error occured while reading\n");
-	printf("    w: error occured while writing\n");
-	printf("    u: block is not wiped (unwiped)\n\n");
-	printf("Example:\n");
-	printf("zd-win.exe \\\\.\\PHYSICALDRIVE2\n\n");
-	printf("Disclaimer:\n");
-	printf("The author is not responsible for any loss of data.\n");
-	printf("Obviously, this tool is dangerous as it is designed to erase data.\n\n");
-	printf("Author: Markus Thilo\n");
-	printf("License: GPL-3\n");
-	printf("This CLI tool is part of the Wiper project:\n");
-	printf("https://github.com/markusthilo/Wiper\n\n");
+	printf(
+		"\n"
+		"              000\n"
+		"              000\n"
+		"              000\n"
+		"00000000  0000000\n"
+		"   0000  0000 000\n"
+		"  0000   000  000\n"
+		" 0000    0000 000\n"
+		"00000000  0000000 for Windows\n"
+		"\n"
+		"v%s\n"
+		"\n"
+		"Wipe drive or file\n"
+		"\n"
+		"Usage:\n"
+		"zd-win.exe [OPTIONS] TARGET \n"
+		"(or zd-win.exe -h for this help)\n"
+		"\n"
+		"TARGET:\n"
+		"    Physical drive/file\n"
+		"\n"
+		"OPTIONS (optional):\n"
+		"    -a : overwrite all bytes, do not check if already wiped\n"
+		"    -b BLOCK_SIZE : block size for read and write (default is 4096)\n"
+		"    -f VALUE : write this byte given in hex instead of 0\n"
+		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default is 200)\n"
+		"    -r MAX_RETRIES : maximum retries after read or write error (default is 200)\n"
+		"    -v : verify, do not wipe\n"
+		"    -x : Two pass wipe (1st pass writes random bytes)\n"
+		"\n"
+		"Bad blocks will be listed as offset/[rwu]:\n"
+		"    r: error occured while reading\n"
+		"    w: error occured while writing\n"
+		"    u: block is not wiped (unwiped)\n"
+		"\n"
+		"Example:\n"
+		"zd-win.exe \\\\.\\PHYSICALDRIVE2\n"
+		"\n"
+		"Disclaimer:\n"
+		"The author is not responsible for any loss of data.\n"
+		"Obviously, this tool is dangerous as it is designed to erase data.\n"
+		"\n"
+		"Author: Markus Thilo\n"
+		"License: GPL-3\n"
+		"This CLI tool is part of the Wiper project:\n"
+		"https://codeberg.org/markusthilo/Wiper\n"
+		"\n",
+		VERSION
+	);
 	exit(r);
 }
 
@@ -165,12 +179,16 @@ void wipe_error(target_t *target, badblocks_t *badblocks) {
 
 /* Handle read error */
 int read_error(target_t *target, const config_t *conf, badblocks_t *badblocks, const LONGLONG bs) {
-	BYTE *block = malloc(bs);
 	DWORD ret;	// to check the returned number of bytes
+	BYTE *block = malloc(bs);
 	for (int pass=0; pass<badblocks->retry; pass++) {	// loop retries
 		set_pointer(target, 0);
-		if ( ReadFile(target->file, block, bs, &ret, NULL) && ret == bs ) return 0;
+		if ( ReadFile(target->file, block, bs, &ret, NULL) && ret == bs ) {
+			free(block);
+			return 0;
+		}
 	}
+	free(block);
 	badblocks->read++;	// increase read errors
 	check_max_bad_blocks(target, badblocks);
 	set_pointer(target, bs);	// point to next block
@@ -179,7 +197,6 @@ int read_error(target_t *target, const config_t *conf, badblocks_t *badblocks, c
 
 /* Handle write error */
 void write_error(target_t *target, const config_t *conf, badblocks_t *badblocks, const LONGLONG bs) {
-	BYTE *block = malloc(bs);
 	DWORD ret;	// to check the returned number of bytes
 	for (int pass=0; pass<badblocks->retry; pass++) {	// loop retries
 		set_pointer(target, 0);
@@ -196,6 +213,16 @@ void print_bad_blocks(badblocks_t *badblocks) {
 	printf("%d write error(s), ", badblocks->write);
 	printf("%d read error(S), ", badblocks->read);
 	printf("%d unwiped byte(s)\n", badblocks->diff);
+}
+
+/* Print human readable size */
+void print_size(const LONGLONG size) {
+	if ( size < 0x400LL ) printf("%lld bytes", size);
+	else if ( size < 0x100000LL ) printf("%lld KiB", size>>10);
+	else if ( size < 0x40000000LL ) printf("%lld MiB", size>>20);
+	else if ( size < 0x10000000000LL ) printf("%lld GiB", size>>30);
+	else if ( size < 0x4000000000000LL ) printf("%lld TiB", size>>40);
+	else printf("%lld PiB", size>>50);
 }
 
 /* Print time */
@@ -221,12 +248,21 @@ void print_proc_time(const time_t start_time) {
 
 /* Print progress */
 clock_t print_progress(const target_t *target, const time_t start_time) {
-	//printf("\r...%*d%% / %*lld of%*lld bytes", 4, (int)((100*target->ptr)/target->size), 20, target->ptr, 20, target->size);
-
 	float percent = (target->ptr * 100) / target->size;
-	printf("\r... %d%% / %lld of %lld bytes / ETA ", (int)percent, target->ptr, target->size);
+	printf("\r... %d%%, ", (int)percent);
+	print_size(target->ptr);
+	printf(" of ");
+	print_size(target->size);
+	printf(", ");
 	time_t passed = time(NULL) - start_time;
-	print_time((time_t)(passed * (100 - percent) / percent ));
+	print_time(passed);
+	printf(" passed");
+	if  ( percent > 0 ) {
+		time_t remain = ( passed * (100 - percent) ) / percent;
+		printf(", ");
+		print_time(remain);
+		printf(" remain");
+	} else printf("                    ");
 	printf("                                  ");
 	fflush(stdout);
 	return time(NULL);
@@ -237,7 +273,7 @@ void wipe_all(target_t *target, const config_t *conf, badblocks_t *badblocks, ti
 	DWORD ret;	// to check the returned number of bytes
 	if ( target->size >= conf->bs ) {
 		clock_t now = print_progress(target, start_time);
-		for (off_t bc=0; bc<target->blocks; bc++) {
+		for (LONGLONG bc=0; bc<target->blocks; bc++) {
 			if ( !WriteFile(target->file, conf->block, conf->bs, &ret, NULL) || ret != conf->bs )
 				write_error(target, conf, badblocks, conf->bs);
 			if ( time(NULL) > now ) now = print_progress(target, start_time);
@@ -300,8 +336,8 @@ int main(int argc, char **argv) {
 	target.path = argv[optind];
 	int bvalue = uint_arg(barg, 'b');
 	if  ( bvalue == -1 ) conf.bs = 4096;	// default
-	else if ( bvalue < 512 || bvalue > 32768 || bvalue % 512 != 0 ) {
-		fprintf(stderr, "Error: block size has to be n * 512, >=512 and <=32768\n");
+	else if ( bvalue < 4096 || bvalue > 65536 || bvalue % 4096 != 0 ) {
+		fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=65536\n");
 		exit(1);
 	} else conf.bs = bvalue;
 	conf.bs64 = conf.bs >> 3;	// number of 64 bit blocks = block size / 8
@@ -310,7 +346,7 @@ int main(int argc, char **argv) {
 	conf.value64 = 0;
 	if ( farg != NULL ) {
 		unsigned long int fvalue = strtoul(farg, NULL, 16);
-		if ( fvalue < 0 || fvalue > 0xff ) {	// check for 8 bits
+		if ( fvalue > 0xff ) {	// check for 8 bits
 			fprintf(stderr, "Error: value has to be inbetween 0 and 0xff\n");
 			exit(1);
 		}
