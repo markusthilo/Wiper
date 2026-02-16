@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.2.1_2026-02-19";
+const char *VERSION = "1.2.1_2026-02-16";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -70,7 +70,7 @@ void help(const int r) {
 		"\n"
 		"OPTIONS (optional):\n"
 		"    -a : overwrite all bytes, do not check if already wiped\n"
-		"    -b BLOCK_SIZE : block size for read and write (default is 4096)\n"
+		"    -b BLOCK_SIZE : block size for read and write (default is 4096, n*4096 <= 1048576)\n"
 		"    -f VALUE : write this byte given in hex instead of 0\n"
 		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default is 200)\n"
 		"    -r MAX_RETRIES : maximum retries after read or write error (default is 200)\n"
@@ -336,8 +336,8 @@ int main(int argc, char **argv) {
 	target.path = argv[optind];
 	int bvalue = uint_arg(barg, 'b');
 	if  ( bvalue == -1 ) conf.bs = 4096;	// default
-	else if ( bvalue < 4096 || bvalue > 65536 || bvalue % 4096 != 0 ) {
-		fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=65536\n");
+	else if ( bvalue < 4096 || bvalue > 1048576 || bvalue % 4096 != 0 ) {
+		fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=1048576\n");
 		exit(1);
 	} else conf.bs = bvalue;
 	conf.bs64 = conf.bs >> 3;	// number of 64 bit blocks = block size / 8
