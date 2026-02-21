@@ -1,1 +1,22 @@
-{"application": "Wiper", "version": "0.1.1_2025-06-19", "task": "selective", "value": "00", "blocksize": 4096, "maxbadblocks": 200, "maxretries": 200, "create": "mbr", "fs": "fat32", "label": "Volume"}
+{
+    "gui_path": "$APP/gui.json",
+    "local_path": "$HOME/AppData/Local/Wiper/",
+    "settings_name": "settings.json",
+    "log_name": "%_log.txt",
+    "log_level": "debug",
+    "keep_log": 30,
+    "labels_path": "$APP/",
+    "labels": {
+        "English": "labels_en.json",
+        "Deutsch": "labels_de.json"
+    },
+    "default_lang": "English",
+    "default_task": "s",
+    "default_ssd_bs": 4096,
+    "default_hdd_bs": 65536,
+    "default_value": 0,
+    "default_max_errors": 200,
+    "default_max_retries": 200,
+    "default_name": "Volume",
+    "default_fs": "exFAT"
+}

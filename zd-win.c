@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.2.1_2026-02-16";
+const char *VERSION = "1.3.0_2026-02-21";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -151,16 +151,19 @@ int check_bytes(const BYTE *block, const config_t *conf, const LONGLONG bs){
 	return 0;
 }
 
+/* Print bad blocks to stderr */
+void bad_blocks_error(const badblocks_t *badblocks) {
+	if ( badblocks->write > 0 ) fprintf(stderr, "%d write error(s)\n", badblocks->write);
+	if ( badblocks->read > 0 ) fprintf(stderr, "%d read error(s)\n", badblocks->read);
+	if ( badblocks->diff > 0 ) fprintf(stderr, "%d unwiped byte(s)\n", badblocks->diff);
+}
+
 /* Check for too many bad blocks */
 void check_max_bad_blocks(target_t *target, const badblocks_t *badblocks) {
 	if ( badblocks->read + badblocks->write + badblocks->diff <= badblocks->max ) return;
 	close_target(target);
-	printf("\n\n");
-	fprintf(stderr, "Error: found bad blocks: ");
-	fprintf(stderr, "%d write error(s), ", badblocks->write);
-	fprintf(stderr, "%d read error(S), ", badblocks->read);
-	fprintf(stderr, "%d unwiped byte(s), ", badblocks->diff);
-	fprintf(stderr, "%d total, aborting! ", badblocks->max+1);
+	fprintf(stderr, "\nError: too many bad blacks:\n");
+	bad_blocks_error(badblocks);
 	exit(1);
 }
 
@@ -207,22 +210,19 @@ void write_error(target_t *target, const config_t *conf, badblocks_t *badblocks,
 	set_pointer(target, bs);	// point to next block
 }
 
-/* Print warning about bad blocks */
-void print_bad_blocks(badblocks_t *badblocks) {
-	printf("%d bad blocks: ", badblocks->read + badblocks->write + badblocks->diff);
-	printf("%d write error(s), ", badblocks->write);
-	printf("%d read error(S), ", badblocks->read);
-	printf("%d unwiped byte(s)\n", badblocks->diff);
+/* Print target, block size and value */
+void print_parameters(target_t *target, const config_t *conf) {
+	printf(" %s\nBlock size: %llu\nByte value: 0x%02x\n", target->path, conf->bs, conf->value);
 }
 
 /* Print human readable size */
 void print_size(const LONGLONG size) {
-	if ( size < 0x400LL ) printf("%lld bytes", size);
-	else if ( size < 0x100000LL ) printf("%lld KiB", size>>10);
-	else if ( size < 0x40000000LL ) printf("%lld MiB", size>>20);
-	else if ( size < 0x10000000000LL ) printf("%lld GiB", size>>30);
-	else if ( size < 0x4000000000000LL ) printf("%lld TiB", size>>40);
-	else printf("%lld PiB", size>>50);
+	if ( size < 0x400LL ) printf("%llu bytes", size);
+	else if ( size < 0x100000LL ) printf("%llu KiB", size>>10);
+	else if ( size < 0x40000000LL ) printf("%llu MiB", size>>20);
+	else if ( size < 0x10000000000LL ) printf("%llu GiB", size>>30);
+	else if ( size < 0x4000000000000LL ) printf("%llu TiB", size>>40);
+	else printf("%llu PiB", size>>50);
 }
 
 /* Print time */
@@ -241,7 +241,7 @@ void print_time(time_t t) {
 
 /* Print time pass took */
 void print_proc_time(const time_t start_time) {
-	printf("\n\nProcess took ");
+	printf(" took ");
 	print_time(time(NULL) - start_time);
 	printf("\n");
 }
@@ -306,15 +306,16 @@ int main(int argc, char **argv) {
 	char opt;	// command line options
 	target_t target;	// drive or file
 	config_t conf;	// options for wipe process
+	conf.bs = 4096; // default block size on normal = selective wipe
 	badblocks_t badblocks;	// to abort after n bad blocks
 	int todo = 0;	// 0 = selective wipe, 1 = all blocks, 2 = 2pass, 3 = verify
 	time_t start_time;	// to measure
 	char *barg = NULL, *farg = NULL, *marg = NULL, *rarg = NULL;	// pointer to command line args
 	while ((opt = getopt(argc, argv, "avxb:f:m:r:")) != -1)	// command line arguments
 		switch (opt) {
-			case 'a': if ( todo == 0 ) { todo = 1; break; }
-			case 'x': if ( todo == 0 ) { todo = 2; break; }
-			case 'v': if ( todo == 0 ) { todo = 3; break; }
+			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
+			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
+			case 'v': if ( todo == 0 ) { todo = 3; conf.bs = 65536; break; }
 				fprintf(stderr, "Error: too many arguments\n");
 				exit(1);
 			case 'b': barg = optarg; break;	// get blocksize
@@ -335,11 +336,11 @@ int main(int argc, char **argv) {
 	}
 	target.path = argv[optind];
 	int bvalue = uint_arg(barg, 'b');
-	if  ( bvalue == -1 ) conf.bs = 4096;	// default
-	else if ( bvalue < 4096 || bvalue > 1048576 || bvalue % 4096 != 0 ) {
-		fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=1048576\n");
-		exit(1);
-	} else conf.bs = bvalue;
+	if  ( bvalue > 0 )
+		if ( bvalue < 4096 || bvalue > 1048576 || bvalue % 4096 != 0 ) {
+			fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=1048576\n");
+			exit(1);
+		} else conf.bs = bvalue;
 	conf.bs64 = conf.bs >> 3;	// number of 64 bit blocks = block size / 8
 	conf.block = malloc(conf.bs);
 	conf.value = 0;	//	default is to wipe with zeros
@@ -357,23 +358,25 @@ int main(int argc, char **argv) {
 	if ( badblocks.max == -1 ) badblocks.max = 200;	// default
 	badblocks.retry = uint_arg(rarg, 'r');
 	if ( badblocks.retry == -1 ) badblocks.retry = 200;	// default
-	if ( todo == 3 ) target.file = CreateFile(	// open device/file to read
-		target.path,
-		FILE_READ_DATA,
-		FILE_SHARE_READ,
-		NULL,
-		OPEN_EXISTING,
-		0,
-		NULL
-	); else target.file = CreateFile(	// to read and write
-		target.path,
-		FILE_READ_DATA | FILE_WRITE_DATA,
-		FILE_SHARE_READ | FILE_SHARE_WRITE,
-		NULL,
-		OPEN_EXISTING,
-		FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
-		NULL
-	);
+	if ( todo == 3 )	// open to verify (-v)
+		target.file = CreateFile(	// open device/file to read
+			target.path,
+			FILE_READ_DATA,
+			FILE_SHARE_READ,
+			NULL,
+			OPEN_EXISTING,
+			0,
+			NULL
+		); else
+		target.file = CreateFile(	// to read and write
+			target.path,
+			FILE_READ_DATA | FILE_WRITE_DATA,
+			FILE_SHARE_READ | FILE_SHARE_WRITE,
+			NULL,
+			OPEN_EXISTING,
+			FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
+			NULL
+		);
 	if ( target.file == INVALID_HANDLE_VALUE ) {
 		fprintf(stderr, "Error: could not open %s\n", target.path);
 		exit(1);
@@ -418,11 +421,12 @@ int main(int argc, char **argv) {
 	target.leftbytes = target.size % conf.bs;
 	target.ptr = 0;
 	reset_badblocks(&badblocks);
+	memset(conf.block, conf.value, conf.bs);
 	time(&start_time);
 	switch (todo) {
 		case 0:	// normal/selective wipe
-			memset(conf.block, conf.value, conf.bs);
-			printf("Wiping, pass 1 of 2\n");
+			printf("Wiping");
+			print_parameters(&target, &conf);
 			if ( target.size >= conf.bs ) {
 				ULONGLONG *block = malloc(conf.bs);
 				DWORD ret;	// to check the returned number of bytes
@@ -457,78 +461,72 @@ int main(int argc, char **argv) {
 			}
 			target.ptr = target.size;
 			print_progress(&target, start_time);
+			printf("\nDone, wiping");
 			break;
-		case 1:	// wipe all blocks
-			memset(conf.block, conf.value, conf.bs);
-			printf("Wiping, pass 1 of 2\n");
+		case 1:	// wipe all blocks (-a)
+			printf("Overwriting");
+			print_parameters(&target, &conf);
 			wipe_all(&target, &conf, &badblocks, start_time);
+			printf("\nDone, overwriting");
 			break;
-		case 2:	// 2pass wipe
+		case 2:	// 2-pass wipe (-x)
+			printf("Overwriting");
+			print_parameters(&target, &conf);
+			printf("Pass 1 of 2\n");
 			for (int i=0; i<conf.bs; i++) conf.block[i] = (BYTE)rand();
-			printf("Wiping, pass 1 of 3\n");
 			wipe_all(&target, &conf, &badblocks, start_time);
+			printf("\n1st pass");
 			print_proc_time(start_time);
 			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-				printf("Warning: finished 1st pass but found ");
-				print_bad_blocks(&badblocks);
+				fprintf(stderr, "Warning: bad blocks at 1st pass\n");
+				bad_blocks_error(&badblocks);
+				fflush(stderr);
 			}
 			reset_badblocks(&badblocks);	// verification pass
 			reset_pointer(&target);
 			time(&start_time);
 			memset(conf.block, conf.value, conf.bs);
-			printf("Wiping, pass 2 of 3\n");
+			printf("Pass 2 of 2\n");
 			wipe_all(&target, &conf, &badblocks, start_time);
-			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-				printf("Warning: finished 2nd pass but found ");
-				print_bad_blocks(&badblocks);
-			}
-		case 3:	// verify
-			memset(conf.block, conf.value, conf.bs);
-	}
-	if ( todo == 3 ) printf("Verifying\n");
-	else {
-		print_proc_time(start_time);
-		if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-			printf("Warning: finished wiping but ");
-			print_bad_blocks(&badblocks);
-		}
-		reset_pointer(&target);
-		reset_badblocks(&badblocks);
-		time(&start_time);
-		printf("Verifying, pass ");
-		if ( todo == 2 ) printf("3 of 3\n");
-		else printf("2 of 2\n");
-	}
-	if ( target.size >= conf.bs ) {	// verification pass
-		DWORD ret;	// to check the returned number of bytes
-		ULONGLONG *block = malloc(conf.bs);
-		clock_t now = print_progress(&target, start_time);
-		for (LONGLONG bc=0; bc<target.blocks; bc++) {
-			if ( ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
-				&& read_error(&target, &conf, &badblocks, conf.bs) == -1 ) {
+			printf("\nDone, 2nd pass");
+			break;
+		default:	// verify (-v)
+			printf("Verifying");
+			print_parameters(&target, &conf);
+			if ( target.size >= conf.bs ) {	// verification pass
+				DWORD ret;	// to check the returned number of bytes
+				ULONGLONG *block = malloc(conf.bs);
+				clock_t now = print_progress(&target, start_time);
+				for (LONGLONG bc=0; bc<target.blocks; bc++) {
+					if ( ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
+						&& read_error(&target, &conf, &badblocks, conf.bs) == -1 ) {
+							target.ptr += conf.bs;
+							continue;
+						}
+					if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
+					if ( time(NULL) > now ) now = print_progress(&target, start_time);
 					target.ptr += conf.bs;
-					continue;
 				}
-			if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
-			if ( time(NULL) > now ) now = print_progress(&target, start_time);
-			target.ptr += conf.bs;
-		}
+			}
+			if ( target.leftbytes > 0 ) {
+				DWORD ret;	// to check the returned number of bytes
+				BYTE *block = malloc(target.leftbytes);
+				if ( ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
+					&& read_error(&target, &conf, &badblocks, target.leftbytes) == 0
+					&& check_bytes(block, &conf, target.leftbytes) == -1
+				) wipe_error(&target, &badblocks);
+				target.ptr = target.size;
+			}
+			print_progress(&target, start_time);
+			printf("\nDone, verification");
 	}
-	if ( target.leftbytes > 0 ) {
-		DWORD ret;	// to check the returned number of bytes
-		BYTE *block = malloc(target.leftbytes);
-		if ( ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
-			&& read_error(&target, &conf, &badblocks, target.leftbytes) == 0
-			&& check_bytes(block, &conf, target.leftbytes) == -1
-		) wipe_error(&target, &badblocks);
-		target.ptr = target.size;
-	}
-	print_progress(&target, start_time);
 	print_proc_time(start_time);
 	close_target(&target);
 	if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-		printf("Warning: all done but found ");
-		print_bad_blocks(&badblocks);
-	} else printf("Verification was successful, all done\n");
+		fprintf(stderr, "Error: bad blocks\n");
+		bad_blocks_error(&badblocks);
+		exit(1);
+	}
+	if ( todo == 3 ) printf("Verification was successful\n");
 	exit(0);
 }

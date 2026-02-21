@@ -1,22 +1,24 @@
 {
     "drive_tip": "Select a drive to wipe or verify.\nBe aware that the entire physical drive\nwill be wiped, not just a partition.",
-    "value": "Byte to write",
+    "tasks": {
+        "s": "SSD wipe: overwrite only non-empty blocks/pages",
+        "sv": "SSD wipe + verification : overwrite only non-empty blocks/pages and verify",
+        "a": "HDD wipe: overwrite every byte",
+        "av": "HDD wipe + verification: overwrite every byte and verify",
+        "x": "Paranoid 3-pass HDD wipe: overwrite 2x and verify",
+        "v": "Verification: do not wipe but check every byte"
+    },
+    "task_tip": "Select the wipe method (or just verify).\nThe first option is designed for SSDs.\nEvery block (or memory page) is checked\nand will only be overwritten if data is present.",
+    "value": "Byte to write or check",
     "value_tip": "Select the byte value to overwrite with (or to verify).\nHexadecimal notation is used.",
     "blocksize": "Block size",
     "blocksize_tip": "Select the block size for reading and writing.\nFor SSDs this should match the size of a\nmemory page (4096 bytes usually works well).",
-    "maxbadblocks": "Max. bad blocks",
-    "maxbadblocks_tip": "Select the maximum number of bad\nblocks before aborting the process.",
-    "maxretries": "Max. retries",
-    "maxretries_tip": "Select the maximum number of retries\nfor failed read or write operations\nbefore considered bad block.",
+    "max_errors": "Max. errors",
+    "max_errors_tip": "Select the maximum number of errors /\nbad blocks before aborting the process.",
+    "max_retries": "Max. retries",
+    "max_retries_tip": "Select the maximum number of retries\nfor failed read or write operations.",
     "label": "Volume label",
     "label_tip": "Enter the volume label if you want\nto format the wiped drive",
-    "tasks": {
-        "selective": "Wipe used blocks/pages",
-        "full": "Overwrite every byte",
-        "extra": "2-pass wipe",
-        "verify": "Do not wipe but verify"
-    },
-    "task_tip": "Select the wipe method (or just verify).\nThe first option is designed for SSDs.\nEvery block (or memory page) is checked\nand will only be overwritten if data is present.",
     "create": {
         "gpt": "Create GPT partition table",
         "mbr": "Create MBR partition table",

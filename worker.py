@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from time import time, strftime
 from os import getpid
+from threading import Thread, Event
+from pythoncom import CoInitialize, CoUninitialize
 from classes_wiper import Config, Drives, WinPopen
 
 __parent_path__ = Path(__file__).parent if Path(__executable__).stem == 'python' else Path(__executable__).parent
@@ -197,3 +199,34 @@ class Wipe:
 			logging.shutdown()
 			return True
 		return False
+
+class WorkThread(Thread):
+	'''The worker has tu run as thread not to freeze GUI/Tk'''
+
+	def __init__(self, target_id, echo, finish):
+		'''Pass arguments to worker'''
+		super().__init__()
+		self._finish = finish
+		self._kill_event = Event()
+		try:
+			self._worker = Wipe(target_id, echo=echo, kill=self._kill_event, finish=self._finish)
+		except Exception as ex:
+			self._finish(ex)
+
+	def kill(self):
+		'''Kill thread'''
+		self._kill_event.set()
+
+	def kill_is_set(self):
+		'''Return True if kill event is set'''
+		return self._kill_event.is_set()
+
+	def run(self):
+		'''Run thread'''
+		CoInitialize()
+		try:
+			returncode = self._worker.run()
+		except Exception as ex:
+			returncode = ex
+		CoUninitialize()
+		self._finish(returncode)

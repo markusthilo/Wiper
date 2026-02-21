@@ -1,32 +1,148 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import logging
 from json import load, dump
-from subprocess import Popen, PIPE, STDOUT, STARTUPINFO, STARTF_USESHOWWINDOW
+from pathlib import Path
+from subprocess import Popen, PIPE, STARTUPINFO, STARTF_USESHOWWINDOW
 from wmi import WMI
 
 class Config:
-	'''Handle configuration file in JSON format'''
+	'''Load configuration file in JSON format'''
+
+	def __init__(self, app_dir_path):
+		'''Read config file'''
+		with app_dir_path.joinpath('config.json').open(encoding='utf-8') as fp:
+			for key, value in load(fp).items():
+				if key.endswith('_path'):
+					if value.startswith('$HOME/') or value.startswith('$HOME\\'):
+						self.__dict__[key] = Path().home().joinpath(value[6:]).resolve()
+					elif value.startswith('$APP/') or value.startswith('$APP\\'):
+						self.__dict__[key] = app_dir_path.joinpath(value[5:]).resolve()
+					else:
+						self.__dict__[key] = Path(value).resolve()
+				else:	
+					self.__dict__[key] = value
+
+class Settings:
+	'''Handle user settings'''
+
+	def __init__(self, config):
+		'''Generate object for setting, try to load from JSON file'''
+		self._path = config.local_path / config.settings_name
+		self._keys = ('lang', 'task', 'hdd_bs', 'ssd_bs', 'value', 'max_errors', 'max_retries', 'name', 'fs')
+		try:
+			with self._path.open(encoding='utf-8') as fp:
+				items = load(fp)
+		except:
+			items = dict()
+			config.local_path.mkdir(parents=True, exist_ok=True)
+		for key in self._keys:
+			self.__dict__[key] = items[key] if key in items else config.__dict__[f'default_{key}']
+
+	def save(self):
+		'''Save settings file'''
+		with self._path.open('w', encoding='utf-8') as fp:
+			dump({key: self.__dict__[key] for key in self._keys}, fp)
+
+class Json:
+	'''Read JSON file'''
 
 	def __init__(self, path):
-		'''Read config file'''	
-		self.path = path
-		self._keys = list()
-		with self.path.open(encoding='utf-8') as fp:
+		'''Read labels file'''
+		with path.open(encoding='utf-8') as fp:
 			for key, value in load(fp).items():
 				self.__dict__[key] = value
-				self._keys.append(key)
 
-	def exists(self, key):
-		'''Check if key exists'''
-		return key in self._keys
+class Logger:
+	'''Handle logging'''
 
-	def save(self, path=None):
-		'''Save config file'''
-		if path:
-			self.path = path
-		with self.path.open('w', encoding='utf-8') as fp:
-			dump({key: self.__dict__[key] for key in self._keys}, fp)
+	@staticmethod
+	def translate_level(level):
+		'''Translate logging level from string to value'''
+		try:
+			return logging.__dict__[level.upper()]
+		except:
+			return logging.DEBUG
+
+	@staticmethod
+	def debug(message):
+		'''Log debug message'''
+		logging.debug(message)
+
+	@staticmethod
+	def info(message):
+		'''Log info message'''
+		logging.info(message)
+
+	@staticmethod
+	def exception(level, message=None):
+		'''Log exception'''
+		msg_parts = list()
+		if message:
+			msg_parts.append(f'{message}')
+		ex_type, ex_text, traceback = exc_info()
+		if ex_type:
+			msg_parts.append(f'{ex_type.__name__}: {ex_text}')
+		if traceback:
+			msg_parts.append(f'{format_exc().strip()}')
+		logging.__dict__[level.lower()](', '.join(msg_parts))
+
+	@staticmethod
+	def warning(message=None):
+		'''Log warning'''
+		Logger.exception('warning', message=message)
+
+	@staticmethod
+	def error(message=None):
+		'''Log error'''
+		Logger.exception('error', message=message)
+
+	@staticmethod
+	def critical(message=None):
+		'''Log critical error'''
+		Logger.exception('critical', message=message)
+
+	def __init__(self, config, echo=None):
+		'''Generate object for logging'''
+		self.path = config.local_path / config.log_name.replace('%', strftime('%Y-%m-%d_%H%M%S'))
+		self.level = self.translate_level(config.log_level)
+		keep = 864000 * config.keep_log	# days in seconds
+		now = int(time())
+		for path in self.path.parent.glob(f'*{config.log_name.replace("%", "*")}'):
+			self.debug(f'Found old log file {path}')
+			if now - path.stat().st_mtime > keep:
+				try:
+					path.unlink()
+				except:
+					self.warning(f'Unable to delete expired log file {path}')
+		self._logger = logging.getLogger()
+		self._logger.setLevel(self.level)
+		if echo:
+			class echo_stream:	# stream handler using echo
+				@staticmethod
+				def write(message):
+					try:
+						echo(message.strip())
+					except:
+						pass
+			self._streamhandler = logging.StreamHandler(stream=echo_stream)
+		else:
+			self._streamhandler = logging.StreamHandler()
+		self._streamhandler.setFormatter(logging.Formatter('%(levelname)s: %(message)s'))
+		self._logger.addHandler(self._streamhandler)
+		self._filehandler = logging.FileHandler(filename=self.path, mode='w', encoding='utf-8')
+		self._filehandler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+		self._logger.addHandler(self._filehandler)
+		self.debug(f'Start logging to {self.path} at level {level}')
+
+	def __del__(self):
+		'''Delete log file handler'''
+		self.debug('Closing log file and stream')
+		self._logger.removeHandler(self._filehandler)
+		self._filehandler.close()
+		self._logger.removeHandler(self._streamhandler)
+		self._streamhandler.close()
 
 class Size(int):
 	'''Human readable size'''
@@ -53,6 +169,10 @@ class Size(int):
 		'''Plus'''
 		return Size(int.__add__(self, other))
 
+	def __mod__(self, absolut):
+		''' % : Percentage of'''
+		return f'{int.__mul__(self, 100).__floordiv__(absolut)} %'
+
 class WinPopen(Popen):
 	'''Popen with startupinfo'''
 
@@ -63,7 +183,6 @@ class WinPopen(Popen):
 		startupinfo.dwFlags |= STARTF_USESHOWWINDOW
 		super().__init__(cmd,
 			stdout = PIPE,
-			#stderr = STDOUT,
 			stderr = PIPE,
 			encoding = 'utf-8',
 			errors = 'ignore',
@@ -226,12 +345,12 @@ class Drives:
 			max_len = 11
 			valid_chars = self.FAT_LABEL_CHARS
 		else:
-			raise ValueError(f'invalid fs: {fs}')
+			raise ValueError(f'Invalid fs: {fs}')
 		if len(label) > max_len:
-			raise ValueError(f'label too long ({max_len} max. for {fs}): "{label}", {len(label)} chars')
+			raise ValueError(f'Label too long ({max_len} max. for {fs}): "{label}", {len(label)} chars')
 		for char in label:
 			if char.lower() not in valid_chars:
-				raise ValueError(f'invalid chaaracter in "{label}": {char}')
+				raise ValueError(f'Invalid chaaracter in "{label}": {char}')
 		return label
 
 	def diskpart(self, drive_id, script_path, pt='gpt', fs='ntfs', label='Volume', letter=None, echo=None):

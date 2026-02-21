@@ -1,5 +1,14 @@
 {
     "drive_tip": "Wähle ein Laufwerk zum Löschen oder Überprüfen aus.\nEs wird das gesamte physikalische Laufwerk gewiped,\nnicht nur eine Partition.",
+    "tasks": {
+        "s": "Selectiv Blöcke löschen",
+        "a": "Jedes Byte überschreiben",
+        "x": "2 Löschdurchläufe",
+        "v": "Nicht löschen, nur überprüfen"
+    },
+    "task_tip": "Wählen Sie die Löschmethode (oder nur Überprüfung).\nDie erste Option ist für SSDs konzipiert.\nJeder Block (oder Speicherseite) wird überprüft\nund nur überschrieben, wenn Daten vorhanden sind.",
+ 
+
     "value": "Zu schreibendes Byte",
     "value_tip": "Wählen Sie den Bytewert zum Überschreiben (oder zur Überprüfung).\nHexadezimale Schreibweise wird verwendet.",
     "blocksize": "Blockgröße",
@@ -10,13 +19,6 @@
     "maxretries_tip": "Wählen Sie die maximale Anzahl an Wiederholungen\nfür fehlgeschlagene Lese- oder Schreibzugriffe,\nbevor der Block als fehlerhaft erachtet wird.",
     "label": "Volumebezeichnung",
     "label_tip": "Geben Sie die Volumebezeichnung ein, wenn Sie\ndas gelöschte Laufwerk formatieren möchten",
-    "tasks": {
-        "selective": "Selectiv Blöcke löschen",
-        "full": "Jedes Byte überschreiben",
-        "extra": "2 Löschdurchläufe",
-        "verify": "Nicht löschen, nur überprüfen"
-    },
-    "task_tip": "Wählen Sie die Löschmethode (oder nur Überprüfung).\nDie erste Option ist für SSDs konzipiert.\nJeder Block (oder Speicherseite) wird überprüft\nund nur überschrieben, wenn Daten vorhanden sind.",
     "create": {
         "gpt": "GPT-Partitionstabelle erstellen",
         "mbr": "MBR-Partitionstabelle erstellen",
