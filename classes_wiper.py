@@ -4,6 +4,7 @@
 import logging
 from json import load, dump
 from pathlib import Path
+from time import strftime, time
 from subprocess import Popen, PIPE, STARTUPINFO, STARTF_USESHOWWINDOW
 from wmi import WMI
 
@@ -29,10 +30,22 @@ class Settings:
 
 	def __init__(self, config):
 		'''Generate object for setting, try to load from JSON file'''
-		self._path = config.local_path / config.settings_name
-		self._keys = ('lang', 'task', 'hdd_bs', 'ssd_bs', 'value', 'max_errors', 'max_retries', 'name', 'fs')
+		self.path = config.local_path / config.settings_name
+		self._keys = (
+			'lang',
+			'task',
+			'wipe_ssd_bs',
+			'wipe_hdd_bs',
+			'verify_bs',
+			'value',
+			'max_errors',
+			'max_retries',
+			'create',
+			'fs',
+			'label'
+		)
 		try:
-			with self._path.open(encoding='utf-8') as fp:
+			with self.path.open(encoding='utf-8') as fp:
 				items = load(fp)
 		except:
 			items = dict()
@@ -42,7 +55,7 @@ class Settings:
 
 	def save(self):
 		'''Save settings file'''
-		with self._path.open('w', encoding='utf-8') as fp:
+		with self.path.open('w', encoding='utf-8') as fp:
 			dump({key: self.__dict__[key] for key in self._keys}, fp)
 
 class Json:
@@ -103,7 +116,7 @@ class Logger:
 		'''Log critical error'''
 		Logger.exception('critical', message=message)
 
-	def __init__(self, config, echo=None):
+	def __init__(self, config, head=None, echo=None):
 		'''Generate object for logging'''
 		self.path = config.local_path / config.log_name.replace('%', strftime('%Y-%m-%d_%H%M%S'))
 		self.level = self.translate_level(config.log_level)
@@ -118,6 +131,12 @@ class Logger:
 					self.warning(f'Unable to delete expired log file {path}')
 		self._logger = logging.getLogger()
 		self._logger.setLevel(self.level)
+		self._filehandler = logging.FileHandler(filename=self.path, mode='w', encoding='utf-8')
+		self._filehandler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+		self._logger.addHandler(self._filehandler)
+		self.debug(f'Start logging to {self.path} at level {config.log_level}')
+		if head:
+			self.info(head)
 		if echo:
 			class echo_stream:	# stream handler using echo
 				@staticmethod
@@ -131,12 +150,8 @@ class Logger:
 			self._streamhandler = logging.StreamHandler()
 		self._streamhandler.setFormatter(logging.Formatter('%(levelname)s: %(message)s'))
 		self._logger.addHandler(self._streamhandler)
-		self._filehandler = logging.FileHandler(filename=self.path, mode='w', encoding='utf-8')
-		self._filehandler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
-		self._logger.addHandler(self._filehandler)
-		self.debug(f'Start logging to {self.path} at level {level}')
 
-	def __del__(self):
+	def close(self):
 		'''Delete log file handler'''
 		self.debug('Closing log file and stream')
 		self._logger.removeHandler(self._filehandler)
@@ -333,7 +348,7 @@ class Drives:
 				ids.add(self.get_parent_of(os_drive.SystemDrive))
 		return ids
 
-	def check_fs_label(self, label, fs):
+	def bad_label(self, label, fs):
 		'''Check if string would be a valid file system label'''
 		if fs == 'ntfs':
 			max_len = 32
@@ -341,32 +356,33 @@ class Drives:
 		elif fs == 'exfat':
 			max_len = 15
 			valid_chars = self.FAT_LABEL_CHARS
-		elif fs == 'fat32':
+		else:
 			max_len = 11
 			valid_chars = self.FAT_LABEL_CHARS
-		else:
-			raise ValueError(f'Invalid fs: {fs}')
 		if len(label) > max_len:
-			raise ValueError(f'Label too long ({max_len} max. for {fs}): "{label}", {len(label)} chars')
+			return max_len
 		for char in label:
 			if char.lower() not in valid_chars:
-				raise ValueError(f'Invalid chaaracter in "{label}": {char}')
-		return label
+				return char
 
-	def diskpart(self, drive_id, script_path, pt='gpt', fs='ntfs', label='Volume', letter=None, echo=None):
+	def get_free_id(self):
+		'''Get first volume ID that is not used'''
+		occupied = self.get_occupied_volumes()
+		for letter in 'DEFGHIJKLMNOPQRSTUVWXYZ':
+			id_ = f'{letter}:'
+			if not Path(id_).exists() and not id_ in occupied:
+				return id_
+
+	def diskpart(self, drive_id, script_path, pt='gpt', fs='ntfs', label='Volume', id_=None):
 		'''Create partition table and partition using diskpart'''
 		script = f'select disk {drive_id.lstrip("\\\\.\\PHYSICALDRIVE")}\nclean\nconvert {pt}\n'
 		if fs:
 			script += f'create partition primary\nformat quick fs={fs} label={label}\n'
-			if letter:
-				script += f'assign letter={letter}\n'
+			if id_:
+				script += f'assign letter={id_[0]}\n'
 		script_path.write_text(script)
 		proc = WinPopen([f'diskpart', '/s', f'{script_path}'])
 		for line in proc.stdout:
-			if echo:
-				echo(line.strip())
-		try:
-			script_path.unlink()
-		except:
-			pass
-		return proc
+			Logger.debug(line.strip())
+		proc.wait()
+		script_path.unlink()

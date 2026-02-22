@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.2.1_2026-02-21'
+__version__ = '0.2.1_2026-02-22'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -13,6 +13,7 @@ from sys import executable as __executable__
 from ctypes import windll
 from pathlib import Path
 from subprocess import run
+from traceback import format_exc
 from tkinter import Tk, PhotoImage, StringVar, BooleanVar, Checkbutton, Toplevel
 from tkinter.font import nametofont
 from tkinter.ttk import Frame, Label, Entry, Button, Combobox, Treeview
@@ -23,6 +24,7 @@ from idlelib.tooltip import Hovertip
 from worker import WorkThread
 from classes_wiper import Config, Json, Settings, Drives
 from tkinter import IntVar
+from tkinter.messagebox import showinfo
 
 class Gui(Tk):
 	'''GUI look and feel'''
@@ -31,12 +33,13 @@ class Gui(Tk):
 		'''Open application window'''
 		self._app_dir_path = Path(__file__).parent if Path(__executable__).stem.startswith('python') else Path(__executable__).parent
 		self.config = Config(self._app_dir_path)
+		self.config.application = f'{__application__} v{__version__}'
 		self._defs = Json(self.config.gui_path)
 		self.settings = Settings(self.config)
-		self.labels = Json(self.config.labels_path / self.config.labels[self.settings.lang])
+		self.labels = Json(self.config.labels_dir_path / self.config.labels[self.settings.lang])
 		self._drives = Drives()	# object for everyrhing around drives
 		self._work_thread = None	# thread doing the work while running
-		self._target_id = None	# id of the drive to wipe
+		self.settings.target_id = None	# id of the drive to wipe
 		self._drive_dump = None	# to check for changes
 		self._forbidden_ids = self._drives.get_system_ids()	# drives not to selected
 		drive_id = f'{Path(__file__).drive}'	# prevent wiping drive of this application
@@ -48,12 +51,12 @@ class Gui(Tk):
 			if parent_id := self._drives.get_parent_of(drive_id):
 				self._forbidden_ids.add(drive_id)
 		super().__init__()	# initialize Tk
-		self.title(f'{__application__} v{__version__}')	### gui ###
+		self.title(self.config.application)	### gui ###
 		for row, weight in enumerate(self._defs.row_weights):
 			self.rowconfigure(row, weight=weight)
 		for column, weight in enumerate(self._defs.column_weights):
 			self.columnconfigure(column, weight=weight)
-		self.iconphoto(True, PhotoImage(file=self._app_dir_path / 'appicon.png'))
+		self.iconphoto(True, PhotoImage(file=self._app_dir_path / self._defs.appicon))
 		self.protocol('WM_DELETE_WINDOW', self._quit_app)
 		self._font = nametofont('TkTextFont').actual()
 		min_size_x = self._font['size'] * self._defs.x_factor
@@ -85,108 +88,102 @@ class Gui(Tk):
 		vsb.pack(side='right', fill='y')
 		self._drive_tree.configure(yscrollcommand=vsb.set)
 		Hovertip(self._drive_frame, self.labels.drive_tip)
-		self._task = StringVar(value=self.labels.tasks[self.settings.task])	### task ###
-		self._task_selector = Combobox(self,
-			textvariable = self._task,
-			values = tuple(self.labels.tasks.values()),
-			state = 'readonly'
-		)
-		self._task_selector.grid(row=1, column=0, columnspan=2, sticky='nwe', padx=self._pad)
-		Hovertip(self._task_selector, self.labels.task_tip)
-		self._rev_tasks = dict(zip(self.labels.tasks.values(), self.labels.tasks.keys()))
-
-		frame = Frame(self)	### blocksize ###
-		frame.grid(row=1, column=2, sticky='nwe', pady=(0, self._pad))
-		self._blocksize_box = Spinbox(frame, from_=4096, to=1048576, increment=4096, width=self._defs.box_width)
-		self._blocksize_box.pack(side='right', padx=self._pad)
-		self._blocksize_box.set(self.settings.ssd_bs)
-		Label(frame, text=f'{self.labels.blocksize}:').pack(side='right', padx=self._pad)
-		Hovertip(frame, self.labels.blocksize_tip)
-
+		self._rev_tasks = dict(zip(self.labels.tasks.values(), self.labels.tasks.keys()))	### task ###
+		self._task_box = Combobox(self, values=tuple(self.labels.tasks.values()), state='readonly')
+		self._task_box.grid(row=1, column=0, columnspan=3, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		self._task_box.set(self.labels.tasks[self.settings.task])
+		self._task_box.bind('<<ComboboxSelected>>', self._task_event)
+		Hovertip(self._task_box, self.labels.task_tip)
+		frame = Frame(self)	### wipe blocksize ###
+		frame.grid(row=2, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		Label(frame, text=f'{self.labels.wipe_blocksize}:').pack(side='left')
+		self._wipe_bs_box = Spinbox(frame, from_=4096, to=1048576, increment=4096, width=self._defs.box_width)
+		self._wipe_bs_box.pack(side='right')
+		self._set_wipe_bs()
+		Hovertip(frame, self.labels.wipe_blocksize_tip)
+		frame = Frame(self)	### verify blocksize ###
+		frame.grid(row=2, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		Label(frame, text=f'{self.labels.verify_blocksize}: ').pack(side='left')
+		self._verify_bs_box = Spinbox(frame, from_=4096, to=1048576, increment=4096, width=self._defs.box_width)
+		self._verify_bs_box.pack(side='right')
+		self._verify_bs_box.set(self.settings.verify_bs)
+		Hovertip(frame, self.labels.verify_blocksize_tip)
 		frame = Frame(self)	### value ###
-		frame.grid(row=2, column=0, sticky='nwe', pady=(0, self._pad))
+		frame.grid(row=2, column=2, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		Label(frame, text=f'{self.labels.value}:').pack(side='left')
 		self._value_box = Spinbox(frame, values=tuple(f'{b:02x}' for b in range(0x100)), width=self._defs.box_width)
-		self._value_box.pack(side='right', padx=(0, self._pad))
+		self._value_box.pack(side='right')
 		self._value_box.set(f'{self.settings.value:02x}')
-		label = Label(frame, text=f'{self.labels.value}: 0x')
-		label.pack(side='right', padx=(self._pad, 0))
 		Hovertip(frame, self.labels.value_tip)
-		Hovertip(label, self.labels.value_tip)
 		frame = Frame(self)	### max errors ###
-		frame.grid(row=2, column=1, sticky='nwe')
+		frame.grid(row=3, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		label = Label(frame, text=f'{self.labels.max_errors}: ').pack(side='left')
 		self._max_errors_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
-		self._max_errors_box.pack(side='right', padx=self._pad)
+		self._max_errors_box.pack(side='right')
 		self._max_errors_box.set(self.settings.max_errors)
-		label = Label(frame, text=f'{self.labels.max_errors}:')
-		label.pack(side='right', padx=self._pad)
 		Hovertip(frame, self.labels.max_errors_tip)
-		Hovertip(label, self.labels.max_errors_tip)
 		frame = Frame(self)	### max retries ###
-		frame.grid(row=2, column=2, sticky='nwe')
+		frame.grid(row=3, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		label = Label(frame, text=f'{self.labels.max_retries}:').pack(side='left')
 		self._max_retries_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
-		self._max_retries_box.pack(side='right', padx=self._pad)
+		self._max_retries_box.pack(side='right')
 		self._max_retries_box.set(self.settings.max_retries)
-		label = Label(frame, text=f'{self.labels.max_retries}:')
-		label.pack(side='right', padx=self._pad)
 		Hovertip(frame, self.labels.max_retries_tip)
-		Hovertip(label, self.labels.max_retries_tip)
-
-		return
-
-		self._create = StringVar(value=self.labels.create[self.config.create])	### create ###
-		self._create_selector = Combobox(self,
-			textvariable = self._create,
-			values = tuple(self.labels.create.values()),
-			state = 'readonly'
-		)
-		self._create_selector.grid(row=3, column=0, sticky='nwe', padx=self._pad, pady=self._pad)
-		Hovertip(self._create_selector, self.labels.create_tip)
-		self._rev_create = dict(zip(self.labels.create.values(), self.labels.create))
-		self._fs = StringVar(value=self.labels.fs[self.config.fs])	### fs ###
-		self._fs_selector = Combobox(self,
-			textvariable = self._fs,
-			values = tuple(self.labels.fs.values()),
-			state = 'readonly'
-		)
-		self._fs_selector.grid(row=3, column=1, sticky='nwe', padx=self._pad, pady=self._pad)
-		Hovertip(self._fs_selector, self.labels.fs_tip)
-		self._rev_fs = dict(zip(self.labels.fs.values(), self.labels.fs))
-		label = Label(self, text=f'{self.labels.label}:')	### label ###
-		label.grid(row=4, column=0, sticky='nw', padx=self._pad)
-		self._label = StringVar(value=self.config.label)
-		self._label_entry = Entry(self, textvariable=self._label)
-		self._label_entry.grid(row=4, column=1, sticky='nwe', padx=self._pad)
-		Hovertip(label, self.labels.label_tip)
-		Hovertip(self._label_entry, self.labels.label_tip)
-		self._start_button = Button(self, textvariable=self._start_text, command=self._start, state='disabled')	### start ###
-		self._start_button.grid(row=3, rowspan=2, column=2, sticky='nswe', padx=self._pad, pady=(self._pad, 0))
+		self._rev_create = dict(zip(self.labels.create.values(), self.labels.create.keys()))	### create ###
+		self._create_box = Combobox(self, values=tuple(self._rev_create), state='readonly')
+		self._create_box.grid(row=4, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		self._create_box.set(self.labels.create[self.settings.create])
+		Hovertip(self._create_box, self.labels.create_tip)
+		self._rev_fs = dict(zip(self.labels.fs.values(), self.labels.fs))	### fs ###
+		self._fs_box = Combobox(self, values=tuple(self._rev_fs), state='readonly')
+		self._fs_box.grid(row=4, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		self._fs_box.set(self.labels.fs[self.settings.fs])
+		Hovertip(self._fs_box, self.labels.fs_tip)
+		frame = Frame(self)	### label ###
+		frame.grid(row=3, rowspan=2, column=2, sticky='swe', padx=self._pad, pady=(0, self._pad))
+		Label(frame, text=f'{self.labels.label}:').pack(fill='x', expand=True)
+		self._label = StringVar(value=self.settings.label)
+		self._label_entry = Entry(frame, textvariable=self._label)
+		self._label_entry.pack(fill='x', expand=True)
+		Hovertip(frame, self.labels.label_tip)
+		self._info_label = Label(self)	### info label ###
+		self._info_label.grid(row=5, column=0, sticky='nsw', padx=self._pad, pady=(0, self._pad))
+		self._label_fg = self._info_label.cget('foreground')
+		self._label_bg = self._info_label.cget('background')
+		self._start_button = Button(self,	### start ###
+			textvariable=self._start_text, command=self._start, state='disabled', width=self._defs.start_button_width)
+		self._start_button.grid(row=5, column=1, columnspan=2, sticky='ne', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._start_button, self.labels.wipe_tip)
+		self._info_newline = True	### info text ###
 		self._info_text = ScrolledText(self, font=(self._font['family'], self._font['size']), padx=self._pad, pady=self._pad)
-		self._info_text.grid(row=5, column=0, columnspan=3, sticky='nsew',	### info text ###
+		self._info_text.grid(row=6, column=0, columnspan=3, sticky='nsew',
 			ipadx=self._pad, ipady=self._pad, padx=self._pad, pady=self._pad)
 		self._info_text.bind('<Key>', lambda dummy: 'break')
 		self._info_text.configure(state='disabled')
 		self._info_fg = self._info_text.cget('foreground')
 		self._info_bg = self._info_text.cget('background')
-		self._info_newline = True
+		frame = Frame(self)	### language selector ###
+		frame.grid(row=7, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		label = Label(frame, text=f'{self.labels.language}:').pack(side='left')
+		self._lang_selector = Combobox(frame, values=tuple(self.config.labels.keys()), state='readonly')
+		self._lang_selector.pack(side='right')
+		self._lang_selector.set(self.settings.lang)
+		self._lang_selector.bind('<<ComboboxSelected>>', self._lang_event)
+		Hovertip(frame, self.labels.language_tip)
 		self._shutdown = BooleanVar(value=False)	### shutdown after finish
 		self._shutdown_button = Checkbutton(self,
 			text = self.labels.shutdown,
 			variable = self._shutdown,
 			command = self._toggle_shutdown
 		)
-		self._shutdown_button.grid(row=6, column=0, sticky='nsw', padx=self._pad, pady=(0, self._pad))
+		self._shutdown_button.grid(row=7, column=1, sticky='nsw', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._shutdown_button, self.labels.shutdown_tip)
-		self._info_label = Label(self)	### info label ###
-		self._info_label.grid(row=6, column=1, sticky='nsw', padx=self._pad, pady=(0, self._pad))
-		self._label_fg = self._info_label.cget('foreground')
-		self._label_bg = self._info_label.cget('background')
 		self._quit_text = StringVar(value=self.labels.quit)	### quit ###
 		self._quit_button = Button(self, textvariable=self._quit_text, command=self._quit_app)
-		self._quit_button.grid(row=6, column=2, sticky='nse', padx=self._pad, pady=(0, self._pad))
+		self._quit_button.grid(row=7, column=2, sticky='nse', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._quit_button, self.labels.quit_tip)
 		if windll.shell32.IsUserAnAdmin() == 0:
-			msg = self.labels.admin_required.replace('#', __application__)
+			msg = self.labels.admin_required.replace('%', __application__)
 			showerror(self.labels.error, msg)
 			raise SystemExit(msg)
 		self._refresh_counter = 0	# to check devices every 2 seconds
@@ -231,20 +228,20 @@ class Gui(Tk):
 						self._drive_tree.insert(drv_id, 'end', text=part_id, values=values, iid=part_id, tags='forbidden')
 					else:
 						self._drive_tree.insert(drv_id, 'end', text=part_id, values=values, iid=part_id)
-			if not self._target_id in current_ids and self._start_button:
+			if not self.settings.target_id in current_ids and self._start_button:
 				self._start_text.set(self.labels.select_target)
 				self._start_button.configure(state='disabled')
-				self._target_id = None
+				self.settings.target_id = None
 
 	def _select_drive(self, event):
-		'''Run on double click'''
+		'''Run when selecting drive'''
 		if item := self._drive_tree.identify('item', event.x, event.y):
 			if item in self._forbidden_ids:
 				self._start_text.set(self.labels.select_target)
 				self._start_button.configure(state='disabled')
-				self._target_id = None
+				self.settings.target_id = None
 				return
-			self._target_id = self._drives.get_parent_of(item)
+			self.settings.target_id = self._drives.get_parent_of(item)
 			self._get_task()
 			self._start_button.configure(state='normal')
 			self._info_text.configure(foreground=self._info_fg, background=self._info_bg)
@@ -282,143 +279,157 @@ class Gui(Tk):
 	def _get_task(self):
 		'''Get task'''
 		try:
-			task = self._rev_tasks[self._task.get()]
-		except Exception as ex:
-			return ex
-		else:
-			self.config.task = task
-		finally:
-			if self._target_id:
-				if self.config.task == 'verify':
-					self._start_text.set(self.labels.verify.replace('#', self._target_id))
-				else:
-					self._start_text.set(self.labels.wipe.replace('#', self._target_id))
+			self.settings.task = self._rev_tasks[self._task_box.get()]
+		except:
+			self.settings.task = self.config.default_task
+		if self.settings.target_id:
+			if self.settings.task == 'v':
+				self._start_text.set(self.labels.verify.replace('%', self.settings.target_id))
+			else:
+				self._start_text.set(self.labels.wipe.replace('%', self.settings.target_id))
 
-	def _get_value(self):
-		'''Get value'''
+	def _set_wipe_bs(self):
+		'''Set wipe block size'''
+		if self.settings.task.startswith('s'):
+			self.settings.wipe_bs = self.settings.wipe_ssd_bs
+		elif self.settings.task != 'v':
+			self.settings.wipe_bs = self.settings.wipe_hdd_bs
+		self._wipe_bs_box.set(self.settings.wipe_bs)
+
+	def _task_event(self, dummy_event):
+		'''Triggered when task is selected'''
+		self._get_task()
+		self._set_wipe_bs()
+
+	def _get_default_wipe_bs(self):
+		'''Get default block size'''
+		if self.settings.task.startswith('s'):
+			return self.settings.wipe_ssd_bs
+		else:
+			return self.settings.wipe_hdd_bs
+
+	def _adjust_bs(self, bs):
+		'''Adjust block size'''
+		if bs < 4096:
+			return 4096
+		if bs > 1048576:
+			return 1048576
+		if bs % 4096 != 0:
+			return int(bs / 4096) * 4096
+		return bs
+
+	def _adjust_max(self, integer):
+		'''Adjust max integer'''
+		if integer < 0:
+			return 0
+		if integer > 0xffff:
+			return 0xffff
+		return integer
+
+	def _get_parameters(self):
+		'''Get parameters from GUI and store into self.settings'''
+		self._get_task()
+		try:
+			self.settings.wipe_bs = int(self._wipe_bs_box.get())
+		except:
+			pass
+		else:
+			self.settings.wipe_bs = self._adjust_bs(self.settings.wipe_bs)
+		try:
+			self.settings.verify_bs = int(self._verify_bs_box.get())
+		except:
+			pass
+		else:
+			self.settings.wipe_bs = self._adjust_bs(self.settings.wipe_bs)
 		try:
 			value = int(self._value_box.get(), 16)
-		except Exception as ex:
-			return ex
-		if value < 0 or value > 0xff:
-			return ValueError(f'value out of range: {value}')
-		self.config.value = f'{value:02x}'
-
-	def _get_blocksize(self):
-		'''Get block size'''
+		except:
+			value = self.config.default_value
+		if value >= 0 or value <= 0xff:
+			self.config.default_value = value
 		try:
-			blocksize = int(self._blocksize_box.get())
-		except Exception as ex:
-			return ex
-		if blocksize < 0x100 or blocksize % 0x100 != 0:
-			return ValueError(f'invalid block size: {blocksize}')
-		self.config.blocksize = blocksize
-
-	def _get_maxbadblocks(self):
-		'''Get max bad blocks'''
-		try:
-			maxbadblocks = int(self._maxbadblocks_box.get())
-		except Exception as ex:
-			return ex
-		if maxbadblocks < 0 or maxbadblocks >= 0x80000000:
-			return ValueError(f'value out of range: {maxbadblocks}')
-		self.config.maxbadblocks = maxbadblocks
-
-	def _get_maxretries(self):
-		'''Get max retries'''
-		try:
-			maxretries = int(self._maxretries_box.get())
-		except Exception as ex:
-			return ex
-		if maxretries < 0 or maxretries >= 0x80000000:
-			return ValueError(f'value out of range: {maxretries}')
-		self.config.maxretries = maxretries
-
-	def _get_create(self):
-		'''Get create'''
-		try:
-			create = self._rev_create[self._create.get()]
-		except Exception as ex:
-			return ex
-		self.config.create = create
-
-	def _get_fs(self):
-		'''Get fs'''
-		try:
-			self.config.fs = self._rev_fs[self._fs.get()]
-		except Exception as ex:
-			return ex
-		self.config.fs = self._rev_fs[self._fs.get()]
-
-	def _get_label(self):
-		'''Get label and verify if it matches file system restrictions'''
-		if self.config.fs != 'none':
-			try:
-				label = self._drives.check_fs_label(self._label.get(), self.config.fs)
-			except Exception as ex:
-				return
+			self.settings.max_errors = int(self._max_errors_box.get())
+		except:
+			self._max_errors_box.set(self.settings.max_errors)
 		else:
-			label = self._label.get()
-		self.config.label = label
+			self.settings.max_errors = self._adjust_max(self.settings.max_errors)
+		try:
+			self.settings.max_retries = int(self._max_retries_box.get())
+		except:
+			self._max_retries_box.set(self.settings.max_retries)
+		else:
+			self.settings.max_retries = self._adjust_max(self.settings.max_retries)
+		try:
+			self.settings.create = self._rev_create[self._create_box.get()]
+		except:
+			self.settings.create = self.config.default_create
+		try:
+			self.settings.fs = self._rev_fs[self._fs_box.get()]
+		except:
+			self.settings.fs = self.config.default_fs
+		self.settings.label = self._label.get()
+		if self.settings.target_id:
+			size = self._drives.get_drive_info(self.settings.target_id)['Size']
+			if size and size > 0x1FFFFFFFF00:
+				if self.settings.create == 'mbr':
+					self.settings.create = 'gpt'
+				if self.settings.fs == 'fat32':
+					self.settings.fs == 'exfat'
+		self._wipe_bs_box.set(self.settings.wipe_bs)
+		self._verify_bs_box.set(self.settings.verify_bs)
+		self._value_box.set(f'{self.settings.value:02x}')
+		self._max_retries_box.set(self.settings.max_retries)
+		self._max_errors_box.set(self.settings.max_errors)
+		self._create_box.set(self.labels.create[self.settings.create])
+		self._fs_box.set(self.labels.fs[self.settings.fs])
 
 	def _start(self):
 		'''Start wiping'''
-		target = self._target_id
-		if logical := self._drives.get_children_of(self._target_id):
+		self._get_parameters()
+		target = self.settings.target_id
+		if logical := self._drives.get_children_of(self.settings.target_id):
 			target += f' ({", ".join(logical)})'
-		if ex := self._get_task():
-			showerror(title=self.labels.error, message=f'{type(ex)}: {ex}')
-			return
-		if ex := self._get_value():
-			showerror(title=self.labels.error, message=f'{self.labels.value_error}\n\n{type(ex)}: {ex}')
-			return
-		if ex := self._get_blocksize():
-			showerror(title=self.labels.error, message=f'{self.labels.blocksize_error}\n\n{type(ex)}: {ex}')
-			return
-		if ex := self._get_maxbadblocks():
-			showerror(title=self.labels.error, message=f'{self.labels.maxbadblocks_error}\n\n{type(ex)}: {ex}')
-			return
-		if ex := self._get_maxretries():
-			showerror(title=self.labels.error, message=f'{self.labels.maxretries_error}\n\n{type(ex)}: {ex}')
-			return
-		if ex := self._get_create():
-			showerror(title=self.labels.error, message=f'{type(ex)}: {ex}')
-			return
-		if ex := self._get_fs():
-			showerror(title=self.labels.error, message=f'{type(ex)}: {ex}')
-			return
-		if ex := self._get_label() and self.config.create != 'none' and self.config.fs != 'none':
-			showerror(title=self.labels.error, message=f'{self.labels.label_error}\n\n{type(ex)}: {ex}')
-			return
+		if self.settings.task != 'v' and self.settings.create != 'none' and self.settings.fs != 'none':
+			if returncode := self._drives.bad_label(self.settings.label, self.settings.fs):
+				showerror(
+					title=self.labels.error,
+					message=self.labels.label_too_long.replace('%', f'{returncode}')
+						if isinstance(returncode, int) else self.labels.label_bad_char.replace('%', returncode)
+				)
+				return
+		if self.settings.task.startswith('s'):
+			self.settings.ssd_bs = self.settings.wipe_bs
+		elif self.settings.task != 'v':
+			self.settings.hdd_bs = self.settings.wipe_bs
 		try:
-			self.config.save()
+			self.settings.save()
 		except:
-			showerror(title=self.labels.error, message=self.labels.start_replace('#', self.config.path))
-			return
-		if self.config.task == 'verify':
-			if self.config.create != 'none' and not askokcancel(
-					title = self.labels.warning,
-					message = self.labels.verify_warning.replace('#', target)
-				):
-					return
-		elif not askokcancel(
+			showwarning(
 				title = self.labels.warning,
-				message = self.labels.wipe_warning.replace('#', target)
+				message = self.labels.save_settings_warning.replace('%', f'{self.settings.path}'))
+		if self.settings.task != 'v' and not askokcancel(
+				title = self.labels.warning,
+				message = self.labels.wipe_warning.replace('%', target)
 			):
 				return
 		self._start_button.configure(state='disabled')
-		self._task_selector.configure(state='disabled')
+		self._task_box.configure(state='disabled')
+		self._wipe_bs_box.configure(state='disabled')
+		self._verify_bs_box.configure(state='disabled')
 		self._value_box.configure(state='disabled')
-		self._maxbadblocks_box.configure(state='disabled')
-		self._maxretries_box.configure(state='disabled')
-		self._create_selector.configure(state='disabled')
-		self._fs_selector.configure(state='disabled')
+		self._max_errors_box.configure(state='disabled')
+		self._max_retries_box.configure(state='disabled')
+		self._create_box.configure(state='disabled')
+		self._fs_box.configure(state='disabled')
 		self._label_entry.configure(state='disabled')
-		self._blocksize_box.configure(state='disabled')
 		self._quit_text.set(self.labels.abort)
 		self._clear_info()
-		self._work_thread = WorkThread(self._target_id, self.echo, self.finished)
+		self._work_thread = WorkThread(self)
 		self._work_thread.start()
+
+	def _lang_event(self, dummy_event):
+		'''Set label language'''
+		self.settings.lang = self._lang_selector.get()
 
 	def _toggle_shutdown(self):
 		'''Toggle select switch to shutdown after finish'''
@@ -431,18 +442,19 @@ class Gui(Tk):
 		'''Reset buttons'''
 		self._start_text.set(self.labels.select_target)
 		self._start_button.configure(state='disabled')
-		self._task_selector.configure(state='normal')
+		self._task_box.configure(state='normal')
+		self._wipe_bs_box.configure(state='normal')
+		self._verify_bs_box.configure(state='normal')
 		self._value_box.configure(state='normal')
-		self._maxbadblocks_box.configure(state='normal')
-		self._maxretries_box.configure(state='normal')
-		self._create_selector.configure(state='normal')
-		self._fs_selector.configure(state='normal')
+		self._max_errors_box.configure(state='normal')
+		self._max_retries_box.configure(state='normal')
+		self._create_box.configure(state='normal')
+		self._fs_box.configure(state='normal')
 		self._label_entry.configure(state='normal')
-		self._blocksize_box.configure(state='normal')
 		self._shutdown.set(False)
 		self._quit_text.set(self.labels.quit)
-		self._target_id = None
 		self._work_thread = None
+		self.settings.target_id = None
 
 	def _quit_app(self):
 		'''Quit app or ask to abort process'''
@@ -453,13 +465,7 @@ class Gui(Tk):
 				if askokcancel(title=self.labels.warning, message=self.labels.abort_warning):
 					self._work_thread.kill() # kill running work thread
 				return
-		#self._get_value()
-		#self._get_blocksize()
-		#self._get_maxbadblocks()
-		#self._get_maxretries()
-		#self._get_create()
-		#self._get_fs()
-		#self._get_label()
+		self._get_parameters()
 		try:
 			self._settings.save()
 		except:
@@ -473,7 +479,7 @@ class Gui(Tk):
 
 	def _delay_shutdown(self):
 		'''Delay shutdown and update progress bar'''
-		if self._shutdown_cnt < self._defs.shutdown_delay:
+		if self._shutdown_cnt < self.config.shutdown_delay:
 			self._shutdown_cnt += 1
 			self._delay_progressbar.step(1)
 			self._shutdown_window.after(1000, self._delay_shutdown)
@@ -501,7 +507,7 @@ class Gui(Tk):
 		)
 		frame = Frame(self._shutdown_window, padding=self._pad)
 		frame.pack(fill='both', expand=True)
-		self._delay_progressbar = Progressbar(frame, mode='determinate', maximum=self._defs.shutdown_delay)
+		self._delay_progressbar = Progressbar(frame, mode='determinate', maximum=self.config.shutdown_delay)
 		self._delay_progressbar.pack(side='top', fill='x', padx=self._pad, pady=self._pad)
 		cancel_button = Button(frame, text=self.labels.cancel_shutdown, command=self._shutdown_window.destroy)
 		cancel_button.pack(side='bottom', fill='both', padx=self._pad, pady=self._pad)
@@ -522,22 +528,25 @@ class Gui(Tk):
 			self._info_text.yview('end')
 		self._info_newline = end != '\r'
 
-	def finished(self, returncode):
+	def finish(self, returncode):
 		'''Run this when worker has finished copy process'''
-		if returncode:
-			if self._shutdown.get():	### Shutdown dialog ###
-				self._shutdown_dialog()
-			if isinstance(returncode, Exception):
-				self._enable_warning()
-				showerror(
-					title = self.labels.error, 
-					message = f'{self.labels.aborted_on_error}\n\n{type(returncode)}:\n{returncode}'
-				)
-			elif isinstance(returncode, str):
-				self._enable_warning()
-				showwarning(title=self.labels.warning, message=self.labels.process_returned.replace('#', returncode))
-			else:
-				self._info_text.configure(foreground=self._defs.green_fg, background=self._defs.green_bg)
+		if returncode == True:
+			showinfo(title=self.labels.info, message=self.labels.aborted_by_user)
+			self._reset()
+			return
+		if self._shutdown.get():	### Shutdown dialog ###
+			self._shutdown_dialog()
+		if isinstance(returncode, Exception):
+			self._enable_warning()
+			showerror(
+				title = self.labels.error, 
+				message = f'{self.labels.aborted_on_error}\n\n{type(returncode)}:\n{returncode}\n\n{format_exc()}'
+			)
+		elif isinstance(returncode, str):
+			self._enable_warning()
+			showwarning(title=self.labels.warning, message=self.labels.process_returned.replace('%', returncode))
+		elif not returncode:
+			self._info_text.configure(foreground=self._defs.green_fg, background=self._defs.green_bg)
 		self._reset()
 
 if __name__ == '__main__':  # start here when run as application
