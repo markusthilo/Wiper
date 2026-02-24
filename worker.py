@@ -54,6 +54,7 @@ class Wipe:
 				msg += f'\n{attr}: {info}'
 		Log.info(f'{msg}\n\n')
 		if self._settings.task != 'v':
+			self._echo(f'\n{self._labels.additional_verify}\n')
 			old_volume_ids = self._drives.get_children_of(self._settings.target_id)
 			cmd = [self._config.zd_path,
 				'-f', f'{self._settings.value:02x}',
@@ -74,6 +75,7 @@ class Wipe:
 			if wipe_errors and not self._settings.task.endswith('v'):
 				return Log.error(self._labels.wipe_failed)
 		if self._settings.task.endswith('v'):
+			self._echo(f'\n{self._labels.verification}\n')
 			cmd = [self._config.zd_path,
 				'-f', f'{self._settings.value:02x}',
 				'-b', f'{self._settings.verify_bs}',
@@ -133,6 +135,7 @@ class WorkThread(Thread):
 	def __init__(self, gui):
 		'''Pass arguments to worker'''
 		self._finish = gui.finish
+		self._settings = gui.settings
 		self._config = gui.config
 		self._labels = gui.labels
 		self._echo = gui.echo
@@ -150,11 +153,10 @@ class WorkThread(Thread):
 
 	def run(self):
 		'''Run thread'''
+		head_line = self._settings.head_line if self._settings.head_line else ''
+		log_head = f'{head_line}\n\n{self._labels.log_head.replace("%", self._config.application)}\n'
 		try:
-			log = Log(self._config,	# start logging
-				head=self._labels.log_head.replace('%', self._config.application), 
-				echo=self._echo
-			)
+			log = Log(self._config,	head=log_head, echo=self._echo)	# start logging
 		except Exception as ex:
 			returncode = ex
 		else:

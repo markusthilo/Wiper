@@ -231,12 +231,7 @@ void print_time(time_t t) {
 	t -= hours * 3600;
 	int minutes = t / 60;
 	t -= minutes * 60;
-	if ( hours == 1 ) printf("1 hour, ");
-	else if ( hours > 1 ) printf("%d hours, ", hours);
-	if ( minutes == 1 ) printf("1 minute, ");
-	else if ( minutes > 1 ) printf("%d minutes, ", minutes);
-	if ( t == 1 ) printf("1 second");
-	else printf ("%d seconds", t);
+	printf("%02d:%02d:%02d", hours, minutes, t);
 }
 
 /* Print time pass took */
@@ -262,8 +257,7 @@ clock_t print_progress(const target_t *target, const time_t start_time) {
 		printf(", ");
 		print_time(remain);
 		printf(" remain");
-	} else printf("                    ");
-	printf("                                  ");
+	} else printf("                 ");
 	fflush(stdout);
 	return time(NULL);
 }
@@ -425,7 +419,7 @@ int main(int argc, char **argv) {
 	time(&start_time);
 	switch (todo) {
 		case 0:	// normal/selective wipe
-			printf("Wiping");
+			printf("Purging blocks/pages of drive");
 			print_parameters(&target, &conf);
 			if ( target.size >= conf.bs ) {
 				ULONGLONG *block = malloc(conf.bs);
@@ -464,15 +458,15 @@ int main(int argc, char **argv) {
 			printf("\nDone, wiping");
 			break;
 		case 1:	// wipe all blocks (-a)
-			printf("Overwriting");
+			printf("Erasing all data of drive");
 			print_parameters(&target, &conf);
 			wipe_all(&target, &conf, &badblocks, start_time);
-			printf("\nDone, overwriting");
+			printf("\nDone, wiping");
 			break;
 		case 2:	// 2-pass wipe (-x)
-			printf("Overwriting");
+			printf("Erasing (2x) all data of drive");
 			print_parameters(&target, &conf);
-			printf("Pass 1 of 2\n");
+			printf("Wipe pass 1 of 2\n");
 			for (int i=0; i<conf.bs; i++) conf.block[i] = (BYTE)rand();
 			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\n1st pass");
@@ -486,12 +480,12 @@ int main(int argc, char **argv) {
 			reset_pointer(&target);
 			time(&start_time);
 			memset(conf.block, conf.value, conf.bs);
-			printf("Pass 2 of 2\n");
+			printf("Wipe pass 2 of 2\n");
 			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, 2nd pass");
 			break;
 		default:	// verify (-v)
-			printf("Verifying");
+			printf("Looking for bytes that are not 0x%02x in drive", conf.value);
 			print_parameters(&target, &conf);
 			if ( target.size >= conf.bs ) {	// verification pass
 				DWORD ret;	// to check the returned number of bytes

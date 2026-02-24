@@ -22,6 +22,7 @@
     "default_create": "gpt",
     "default_fs": "exfat",
     "default_label": "Volume",
+    "default_head_line": "This is the log of the wipe process",
     "assign_attempts": 10,
     "shutdown_delay": 60
 }

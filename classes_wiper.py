@@ -44,7 +44,8 @@ class Settings:
 			'max_retries',
 			'create',
 			'fs',
-			'label'
+			'label',
+			'head_line'
 		)
 		try:
 			with self.path.open(encoding='utf-8') as fp:

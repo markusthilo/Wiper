@@ -19,12 +19,10 @@ from tkinter.font import nametofont
 from tkinter.ttk import Frame, Label, Entry, Button, Combobox, Treeview
 from tkinter.ttk import Scrollbar, Spinbox, Progressbar
 from tkinter.scrolledtext import ScrolledText
-from tkinter.messagebox import showerror, askokcancel, askyesno, askyesnocancel, showwarning
+from tkinter.messagebox import showerror, askokcancel, askyesno, askyesnocancel, showwarning, showinfo
 from idlelib.tooltip import Hovertip
 from worker import WorkThread
 from classes_wiper import Config, Json, Settings, Drives
-from tkinter import IntVar
-from tkinter.messagebox import showinfo
 
 class Gui(Tk):
 	'''GUI look and feel'''
@@ -36,7 +34,10 @@ class Gui(Tk):
 		self.config.application = f'{__application__} v{__version__}'
 		self._defs = Json(self.config.gui_path)
 		self.settings = Settings(self.config)
-		self.labels = Json(self.config.labels_dir_path / self.config.labels[self.settings.lang])
+		try:
+			self.labels = Json(self.config.labels_dir_path / self.config.labels[self.settings.lang])
+		except:
+			self.labels = Json(self.config.labels_dir_path / self.config.labels[self.config.default_lang])
 		self._drives = Drives()	# object for everything around drives
 		self._work_thread = None	# thread doing the work while running
 		self.settings.target_id = None	# id of the drive to wipe
@@ -52,18 +53,14 @@ class Gui(Tk):
 				self._forbidden_ids.add(parent_id)
 		super().__init__()	# initialize Tk
 		self.title(self.config.application)	### gui ###
-		for row, weight in enumerate(self._defs.row_weights):
-			self.rowconfigure(row, weight=weight)
-		for column, weight in enumerate(self._defs.column_weights):
-			self.columnconfigure(column, weight=weight)
 		self.iconphoto(True, PhotoImage(file=self._app_dir_path / self._defs.appicon))
 		self.protocol('WM_DELETE_WINDOW', self._quit_app)
 		self._font = nametofont('TkTextFont').actual()
-		min_size_x = self._font['size'] * self._defs.x_factor
-		min_size_y = self._font['size'] * self._defs.y_factor
-		self.minsize(min_size_x , min_size_y)
-		self.geometry(f'{min_size_x}x{min_size_y}')
 		self.resizable(True, True)
+		for row, (weight, min_height) in enumerate(zip(self._defs.row_weights, self._defs.row_min_heights)):
+			self.rowconfigure(row, weight=weight, minsize=self._font['size'] * min_height)
+		for column, (weight, min_width) in enumerate(zip(self._defs.column_weights, self._defs.column_min_widths)):
+			self.columnconfigure(column, weight=weight, minsize=self._font['size'] * min_width)
 		self._pad = int(self._font['size'] * self._defs.pad_factor)
 		self._id_width = self._font['size'] * self._defs.tree_id
 		self._info_width = self._font['size'] * self._defs.tree_info
@@ -91,7 +88,10 @@ class Gui(Tk):
 		self._rev_tasks = dict(zip(self.labels.tasks.values(), self.labels.tasks.keys()))	### task ###
 		self._task_box = Combobox(self, values=tuple(self.labels.tasks.values()), state='readonly')
 		self._task_box.grid(row=1, column=0, columnspan=3, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		self._task_box.set(self.labels.tasks[self.settings.task])
+		try:
+			self._task_box.set(self.labels.tasks[self.settings.task])
+		except:
+			self._task_box.set(self.labels.tasks[self.config.default_task])
 		self._task_box.bind('<<ComboboxSelected>>', self._task_event)
 		Hovertip(self._task_box, self.labels.task_tip)
 		frame = Frame(self)	### wipe blocksize ###
@@ -132,12 +132,18 @@ class Gui(Tk):
 		self._rev_create = dict(zip(self.labels.create.values(), self.labels.create.keys()))	### create ###
 		self._create_box = Combobox(self, values=tuple(self._rev_create), state='readonly')
 		self._create_box.grid(row=4, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		self._create_box.set(self.labels.create[self.settings.create])
+		try:
+			self._create_box.set(self.labels.create[self.settings.create])
+		except:
+			self._create_box.set(self.labels.create[self.config.default_create])
 		Hovertip(self._create_box, self.labels.create_tip)
 		self._rev_fs = dict(zip(self.labels.fs.values(), self.labels.fs))	### fs ###
 		self._fs_box = Combobox(self, values=tuple(self._rev_fs), state='readonly')
 		self._fs_box.grid(row=4, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		self._fs_box.set(self.labels.fs[self.settings.fs])
+		try:
+			self._fs_box.set(self.labels.fs[self.settings.fs])
+		except:
+			self._fs_box.set(self.labels.fs[self.config.default_fs])
 		Hovertip(self._fs_box, self.labels.fs_tip)
 		frame = Frame(self)	### label ###
 		frame.grid(row=3, rowspan=2, column=2, sticky='swe', padx=self._pad, pady=(0, self._pad))
@@ -146,24 +152,31 @@ class Gui(Tk):
 		self._label_entry = Entry(frame, textvariable=self._label)
 		self._label_entry.pack(fill='x', expand=True)
 		Hovertip(frame, self.labels.label_tip)
+		frame = Frame(self)	### log head line ###
+		frame.grid(row=5, column=0, columnspan=3, sticky='swe', padx=self._pad, pady=(0, self._pad))
+		Label(frame, text=f'{self.labels.head_line}:').pack(side='left')
+		self._head_line = StringVar(value=self.settings.head_line)
+		self._head_line_entry = Entry(frame, textvariable=self._head_line)
+		self._head_line_entry.pack(side='right', fill='x', expand=True)
+		Hovertip(frame, self.labels.head_line_tip)
 		self._info_label = Label(self)	### info label ###
-		self._info_label.grid(row=5, column=0, sticky='nsw', padx=self._pad, pady=(0, self._pad))
+		self._info_label.grid(row=6, column=0, sticky='nsw', padx=self._pad, pady=(0, self._pad))
 		self._label_fg = self._info_label.cget('foreground')
 		self._label_bg = self._info_label.cget('background')
 		self._start_button = Button(self,	### start ###
 			textvariable=self._start_text, command=self._start, state='disabled', width=self._defs.start_button_width)
-		self._start_button.grid(row=5, column=1, columnspan=2, sticky='ne', padx=self._pad, pady=(0, self._pad))
+		self._start_button.grid(row=6, column=1, columnspan=2, sticky='ne', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._start_button, self.labels.wipe_tip)
 		self._info_newline = True	### info text ###
 		self._info_text = ScrolledText(self, font=(self._font['family'], self._font['size']), padx=self._pad, pady=self._pad)
-		self._info_text.grid(row=6, column=0, columnspan=3, sticky='nsew',
+		self._info_text.grid(row=7, column=0, columnspan=3, sticky='nsew',
 			ipadx=self._pad, ipady=self._pad, padx=self._pad, pady=self._pad)
 		self._info_text.bind('<Key>', lambda dummy: 'break')
 		self._info_text.configure(state='disabled')
 		self._info_fg = self._info_text.cget('foreground')
 		self._info_bg = self._info_text.cget('background')
 		frame = Frame(self)	### language selector ###
-		frame.grid(row=7, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
+		frame.grid(row=8, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.language}:').pack(side='left')
 		self._lang_selector = Combobox(frame, values=tuple(self.config.labels.keys()), state='readonly')
 		self._lang_selector.pack(side='right')
@@ -176,12 +189,14 @@ class Gui(Tk):
 			variable = self._shutdown,
 			command = self._toggle_shutdown
 		)
-		self._shutdown_button.grid(row=7, column=1, sticky='nsw', padx=self._pad, pady=(0, self._pad))
+		self._shutdown_button.grid(row=8, column=1, sticky='nsw', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._shutdown_button, self.labels.shutdown_tip)
 		self._quit_text = StringVar(value=self.labels.quit)	### quit ###
 		self._quit_button = Button(self, textvariable=self._quit_text, command=self._quit_app)
-		self._quit_button.grid(row=7, column=2, sticky='nse', padx=self._pad, pady=(0, self._pad))
+		self._quit_button.grid(row=8, column=2, sticky='nse', padx=self._pad, pady=(0, self._pad))
 		Hovertip(self._quit_button, self.labels.quit_tip)
+		self.update_idletasks()	# set minimal size of window
+		self.minsize(int(self._defs.min_width_factor * self.winfo_width()),int(self._defs.min_height_factor * self.winfo_height()))
 		if windll.shell32.IsUserAnAdmin() == 0:
 			msg = self.labels.admin_required.replace('%', __application__)
 			showerror(self.labels.error, msg)
@@ -368,6 +383,7 @@ class Gui(Tk):
 		except:
 			self.settings.fs = self.config.default_fs
 		self.settings.label = self._label.get()
+		self.settings.head_line = self._head_line.get()
 		self._wipe_bs_box.set(self.settings.wipe_bs)
 		self._verify_bs_box.set(self.settings.verify_bs)
 		self._value_box.set(f'{self.settings.value:02x}')
@@ -430,6 +446,7 @@ class Gui(Tk):
 		self._create_box.configure(state='disabled')
 		self._fs_box.configure(state='disabled')
 		self._label_entry.configure(state='disabled')
+		self._head_line_entry.configure(state='disabled')
 		self._quit_text.set(self.labels.abort)
 		self._clear_info()
 		self._work_thread = WorkThread(self)
@@ -459,6 +476,7 @@ class Gui(Tk):
 		self._create_box.configure(state='normal')
 		self._fs_box.configure(state='normal')
 		self._label_entry.configure(state='normal')
+		self._head_line_entry.configure(state='normal')
 		self._shutdown.set(False)
 		self._quit_text.set(self.labels.quit)
 		self._work_thread = None
