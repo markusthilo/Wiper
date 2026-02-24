@@ -3,11 +3,11 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.2.1_2026-02-22'
+__version__ = '0.3.0-rc2_2026-02-24'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
-__email__ = 'markus.thilomarkus@gmail.com'
+__email__ = 'markus.thilo@prton.me'
 
 from sys import executable as __executable__
 from ctypes import windll
@@ -19,7 +19,7 @@ from tkinter.font import nametofont
 from tkinter.ttk import Frame, Label, Entry, Button, Combobox, Treeview
 from tkinter.ttk import Scrollbar, Spinbox, Progressbar
 from tkinter.scrolledtext import ScrolledText
-from tkinter.messagebox import showerror, askokcancel, askyesno, showwarning
+from tkinter.messagebox import showerror, askokcancel, askyesno, askyesnocancel, showwarning
 from idlelib.tooltip import Hovertip
 from worker import WorkThread
 from classes_wiper import Config, Json, Settings, Drives
@@ -37,11 +37,11 @@ class Gui(Tk):
 		self._defs = Json(self.config.gui_path)
 		self.settings = Settings(self.config)
 		self.labels = Json(self.config.labels_dir_path / self.config.labels[self.settings.lang])
-		self._drives = Drives()	# object for everyrhing around drives
+		self._drives = Drives()	# object for everything around drives
 		self._work_thread = None	# thread doing the work while running
 		self.settings.target_id = None	# id of the drive to wipe
 		self._drive_dump = None	# to check for changes
-		self._forbidden_ids = self._drives.get_system_ids()	# drives not to selected
+		self._forbidden_ids = self._drives.get_system_ids()	# drives not to be selected
 		drive_id = f'{Path(__file__).drive}'	# prevent wiping drive of this application
 		self._forbidden_ids.add(drive_id)	# to prevent to wipe system and apps
 		if parent_id := self._drives.get_parent_of(drive_id):
@@ -49,7 +49,7 @@ class Gui(Tk):
 		if drive_id := f'{Path().home().drive}':
 			self._forbidden_ids.add(drive_id)
 			if parent_id := self._drives.get_parent_of(drive_id):
-				self._forbidden_ids.add(drive_id)
+				self._forbidden_ids.add(parent_id)
 		super().__init__()	# initialize Tk
 		self.title(self.config.application)	### gui ###
 		for row, weight in enumerate(self._defs.row_weights):
@@ -117,14 +117,14 @@ class Gui(Tk):
 		Hovertip(frame, self.labels.value_tip)
 		frame = Frame(self)	### max errors ###
 		frame.grid(row=3, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		label = Label(frame, text=f'{self.labels.max_errors}: ').pack(side='left')
+		Label(frame, text=f'{self.labels.max_errors}: ').pack(side='left')
 		self._max_errors_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
 		self._max_errors_box.pack(side='right')
 		self._max_errors_box.set(self.settings.max_errors)
 		Hovertip(frame, self.labels.max_errors_tip)
 		frame = Frame(self)	### max retries ###
 		frame.grid(row=3, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		label = Label(frame, text=f'{self.labels.max_retries}:').pack(side='left')
+		Label(frame, text=f'{self.labels.max_retries}:').pack(side='left')
 		self._max_retries_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
 		self._max_retries_box.pack(side='right')
 		self._max_retries_box.set(self.settings.max_retries)
@@ -164,7 +164,7 @@ class Gui(Tk):
 		self._info_bg = self._info_text.cget('background')
 		frame = Frame(self)	### language selector ###
 		frame.grid(row=7, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
-		label = Label(frame, text=f'{self.labels.language}:').pack(side='left')
+		Label(frame, text=f'{self.labels.language}:').pack(side='left')
 		self._lang_selector = Combobox(frame, values=tuple(self.config.labels.keys()), state='readonly')
 		self._lang_selector.pack(side='right')
 		self._lang_selector.set(self.settings.lang)
@@ -340,13 +340,13 @@ class Gui(Tk):
 		except:
 			pass
 		else:
-			self.settings.wipe_bs = self._adjust_bs(self.settings.wipe_bs)
+			self.settings.verify_bs = self._adjust_bs(self.settings.verify_bs)
 		try:
 			value = int(self._value_box.get(), 16)
 		except:
 			value = self.config.default_value
-		if value >= 0 or value <= 0xff:
-			self.config.default_value = value
+		if value >= 0 and value <= 0xff:
+			self.settings.value = value
 		try:
 			self.settings.max_errors = int(self._max_errors_box.get())
 		except:
@@ -368,20 +368,11 @@ class Gui(Tk):
 		except:
 			self.settings.fs = self.config.default_fs
 		self.settings.label = self._label.get()
-		if self.settings.target_id:
-			size = self._drives.get_drive_info(self.settings.target_id)['Size']
-			if size and size > 0x1FFFFFFFF00:
-				if self.settings.create == 'mbr':
-					self.settings.create = 'gpt'
-				if self.settings.fs == 'fat32':
-					self.settings.fs == 'exfat'
 		self._wipe_bs_box.set(self.settings.wipe_bs)
 		self._verify_bs_box.set(self.settings.verify_bs)
 		self._value_box.set(f'{self.settings.value:02x}')
 		self._max_retries_box.set(self.settings.max_retries)
 		self._max_errors_box.set(self.settings.max_errors)
-		self._create_box.set(self.labels.create[self.settings.create])
-		self._fs_box.set(self.labels.fs[self.settings.fs])
 
 	def _start(self):
 		'''Start wiping'''
@@ -397,6 +388,23 @@ class Gui(Tk):
 						if isinstance(returncode, int) else self.labels.label_bad_char.replace('%', returncode)
 				)
 				return
+		if self.settings.create != 'none':
+			size = self._drives.get_drive_info(self.settings.target_id)['Size']
+			if size and size > 0x1FFFFFFFF00:
+				if self.settings.create == 'mbr':
+					answer = askyesnocancel(title=self.labels.warning, message=self.labels.from_mbr_to_gpt)
+					if answer == True:
+						self.settings.create = 'gpt'
+						self._create_box.set(self.labels.create[self.settings.create])
+					elif answer != False:
+						return
+				if self.settings.fs == 'fat32':
+					answer = askyesnocancel(title=self.labels.warning, message=self.labels.from_fat32_to_exfat)
+					if answer == True:
+						self.settings.fs = 'exfat'
+						self._fs_box.set(self.labels.fs[self.settings.fs])
+					elif answer != False:
+						return
 		if self.settings.task.startswith('s'):
 			self.settings.ssd_bs = self.settings.wipe_bs
 		elif self.settings.task != 'v':
@@ -467,7 +475,7 @@ class Gui(Tk):
 				return
 		self._get_parameters()
 		try:
-			self._settings.save()
+			self.settings.save()
 		except:
 			pass
 		self.destroy()

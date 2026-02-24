@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wiper</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }
+        h1 { border-bottom: 2px solid #333; padding-bottom: 10px; }
+        h2 { margin-top: 30px; border-bottom: 1px solid #666; padding-bottom: 5px; }
+        h3 { margin-top: 20px; }
+        code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-family: monospace; }
+        pre { background: #f4f4f4; padding: 15px; border-radius: 5px; overflow-x: auto; }
+        pre code { background: none; padding: 0; }
+        img { max-width: 100%; height: auto; }
+        ol, ul { margin: 15px 0; }
+        li { margin: 10px 0; }
+    </style>
+</head>
+<body>
+    <h1>Wiper</h1>
+    
+    <p>Windows-GUI-Tool, geschrieben in Python und C, zum sicheren Löschen von Laufwerken mit der Option, SSDs schonend zu behandeln.</p>
+    
+    <p>Es enthält das Kommandozeilen-Dienstprogramm zd-win, das Festplatten durch Überschreiben löscht. Wiper bietet eine GUI und die Option, ein Dateisystem zu erstellen und eine Protokolldatei zu schreiben.</p>
+    
+    <img src="screenshot.png" alt="Wiper Screenshot">
+    
+    <h2>Installation / Build</h2>
+    
+    <p>Falls Python &gt;= 3.14 und einen C-Compiler noch nicht zur Verfügung stehen , können diese von <a href="https://www.python.org/downloads/">https://www.python.org/downloads/</a> und <a href="https://winlibs.com">https://winlibs.com</a> herunterladen werden. Python benötigt einige zusätzliche Bibliotheken, die mit <code>pip</code> verfügbar sind:</p>
+    
+    <pre><code>python -m pip install pywin32 wmi pyinstaller</code></pre>
+    
+    <p>Klonen des Repository, z.B.:</p>
+    
+    <pre><code>git clone https://codeberg.org/markusthilo/Wiper.git</code></pre>
+    
+    <p>In den <code>Wiper</code>-Ordner wechseln:</p>
+    
+    <pre><code>cd Wiper</code></pre>
+    
+    <p>Das Make-Skript <code>make.py</code> muss angepasst werden. Die Variable PATH_TO_GCC muss auf die <code>gcc</code>-Executable zeigen, z.B.:</p>
+    
+    <pre><code>PATH_TO_GCC = 'C:/mingw64/bin/gcc.exe'</code></pre>
+    
+    <p>Ausführen des Make-Skripts:</p>
+    
+    <pre><code>python make.py</code></pre>
+    
+    <p>Nun sollten sich <code>zd-win-exe</code>, <code>wiper.exe</code> und einen Unterordner <code>_internal</code> im <code>Wiper</code>-Verzeichnis befinden.</p>
+    
+    <h2>Sprache</h2>
+    
+    <p>Standardmäßig wird <code>labels_en.json</code> verwendet. In der GUI kann zu <code>labels_de.json</code> gewechselt wechseln. Eine eigene Sprach-/Label-Datei kann erstellt und <code>config.json</code> anpasst werden:</p>
+    
+    <pre><code>    "labels": {
+        "English": "labels_en.json",
+        "Deutsch": "labels_de.json"
+    },</code></pre>
+    
+    <h2>Verwendung</h2>
+    
+    <p>Die Datei <code>wiper.exe</code> kann per Doppelklick gestartet werden. Administratorrechte sind erforderlich.</p>
+    
+    <p>Wenn Python installiert ist, kann <code>python wiper.py</code> direkt in einem Administrator-Terminal / PowerShell-Fenster ausführt werden.</p>
+    
+    <p>Die folgenden Optionen sind implementiert:</p>
+    
+    <ol>
+        <li><strong>SSD löschen:</strong><br>
+        Jeder Block wird überprüft und gelöscht, wenn Bytes gefunden werden, die nicht dem angegebenen Wert/Byte entsprechen (in hexadezimaler Notation angegeben, standardmäßig 0). Dies ist für Solid-State-Laufwerke vorgesehen. Dies vermeidet unnötige Schreibvorgänge. Idealerweise wird die Blockgröße auf die Seitengröße des Flash-Speichers eingestellt (normalerweise 4096 oder 80192 Bytes).</li>
+        
+        <li><strong>HDD löschen:</strong><br>
+        Jedes Byte wird überschrieben. Eine gute Blockgröße könnte 65536 sein. Abhängig von Ihrem System können andere Werte die Schreibgeschwindigkeit verbessern.</li>
+        
+        <li><strong>Extra 2-Pass HDD-Löschung:</strong><br>
+        Der erste Durchgang schreibt ein zufälliges blockgroßes Muster und der zweite Durchgang schreibt den angegebenen Wert (standardmäßig 0).</li>
+        
+        <li><strong>Nicht löschen, sondern verifizieren:</strong><br>
+        Dies vergleicht jedes Byte mit dem angegebenen Wert (standardmäßig 0). Dies meldet nur dann keine Fehler, wenn das Laufwerk vollständig sauber ist, ohne Dateisystem oder Partitionstabelle.</li>
+    </ol>
+    
+    <p>Beim Löschen ist ein zusätzlicher Verifizierungsdurchgang möglich.</p>
+    
+    <p>Der Wert bzw. das Byte zum Überschreiben und die Blockgröße zum Schreiben (und Lesen) können festlegt werden. Zusätzlich kann ausgewählt werden, nach wie vielen Lese- oder Schreibfehlern ein Block als fehlerhaft gilt und wie viele fehlerhafte Blöcke toleriert werden, bevor der Lösch- oder Verifizierungsprozess abgebrochen wird.</p>
+    
+    <p>Wird eine Partitionstabelle (GPT oder MBR) und ein Dateisystem (NTFS, exFAT oder FAT32) erstellt, wird eine Protokolldatei auf das neue Volume geschrieben (eine Partition, gesamtes Laufwerk, angegebene Name).</p>
+    
+    <p>Für Geeks:</p>
+    
+    <pre><code>zd-win.exe -h</code></pre>
+    
+    <p>Dies zeigt, was das Kommandozeilen-Tool kann.</p>
+    
+    <h2>Rechtlicher Hinweis</h2>
+    
+    <h3>Lizenz</h3>
+    <p>Beachten Sie GPL-3: <a href="https://www.gnu.org/licenses/gpl-3.0.en.html">https://www.gnu.org/licenses/gpl-3.0.en.html</a></p>
+    
+    <h3>Haftungsausschluss</h3>
+    <p>Verwenden Sie die Software auf eigenes Risiko.</p>
+    
+    <p>Dies ist kein kommerzielles Produkt mit einer Armee von Entwicklern und einer Abteilung für Qualitätskontrolle dahinter.</p>
+</body>
+</html>

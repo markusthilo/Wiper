@@ -46,13 +46,13 @@ class Wipe:
 		return proc, errors
 
 	def run(self):
-		'''Execute copy process (or simulation)'''
+		'''Execute wipe process and/or verification'''
 		self._drives = Drives()
-		msg = f'{self._labels.drive}\n'
+		msg = f'{self._labels.drive}:\n'
 		for attr, info in self._drives.get_drive_info(self._settings.target_id).items():
 			if info:
 				msg += f'\n{attr}: {info}'
-		Log.info(f'{msg}\n')
+		Log.info(f'{msg}\n\n')
 		if self._settings.task != 'v':
 			old_volume_ids = self._drives.get_children_of(self._settings.target_id)
 			cmd = [self._config.zd_path,
@@ -72,7 +72,7 @@ class Wipe:
 			if wipe_proc == True:	# abort on user
 				return True
 			if wipe_errors and not self._settings.task.endswith('v'):
-				return self._labels.wipe_failed
+				return Log.error(self._labels.wipe_failed)
 		if self._settings.task.endswith('v'):
 			cmd = [self._config.zd_path,
 				'-f', f'{self._settings.value:02x}',
@@ -87,8 +87,9 @@ class Wipe:
 				return True
 			if self._settings.task == 'v':
 				if verify_errors:
-					return self._labels.verification_failed
+					return Log.error(self._labels.verification_failed)
 				else:
+					Log.info(self._labels.verification_passed)
 					return
 		Log.info(self._labels.running_diskpart)
 		if self._settings.create == 'none':
@@ -97,6 +98,7 @@ class Wipe:
 			try:
 				self._drives.diskpart(self._settings.target_id, self._script_path, pt=self._settings.create)
 			except Exception as ex:
+				Log.error(ex)
 				return ex
 			return
 		new_volume_id = None
@@ -114,6 +116,7 @@ class Wipe:
 				id_ = new_volume_id
 			)
 		except Exception as ex:
+			Log.error(ex)
 			return ex
 		if not new_volume_id:
 			return
@@ -122,10 +125,10 @@ class Wipe:
 				self.assigned_id = new_volume_id
 				return
 			sleep(1)
-		return self._labels.assign_error.replace('%', new_volume_id)
+		return Log.error(self._labels.assign_error.replace('%', new_volume_id))
 
 class WorkThread(Thread):
-	'''The worker has tu run as thread not to freeze GUI/Tk'''
+	'''The worker has to run as thread not to freeze GUI/Tk'''
 
 	def __init__(self, gui):
 		'''Pass arguments to worker'''

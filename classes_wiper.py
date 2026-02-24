@@ -5,6 +5,8 @@ import logging
 from json import load, dump
 from pathlib import Path
 from time import strftime, time
+from sys import exc_info
+from traceback import format_exc
 from subprocess import Popen, PIPE, STARTUPINFO, STARTF_USESHOWWINDOW
 from wmi import WMI
 
@@ -82,11 +84,13 @@ class Logger:
 	def debug(message):
 		'''Log debug message'''
 		logging.debug(message)
+		return message
 
 	@staticmethod
 	def info(message):
 		'''Log info message'''
 		logging.info(message)
+		return message
 
 	@staticmethod
 	def exception(level, message=None):
@@ -105,16 +109,19 @@ class Logger:
 	def warning(message=None):
 		'''Log warning'''
 		Logger.exception('warning', message=message)
+		return message
 
 	@staticmethod
 	def error(message=None):
 		'''Log error'''
 		Logger.exception('error', message=message)
+		return message
 
 	@staticmethod
 	def critical(message=None):
 		'''Log critical error'''
 		Logger.exception('critical', message=message)
+		return message
 
 	def __init__(self, config, head=None, echo=None):
 		'''Generate object for logging'''
@@ -163,8 +170,8 @@ class Size(int):
 	'''Human readable size'''
 
 	def __repr__(self):
-		'''Genereate readable size'''
-		def _round(*base):	# intern function to calculate human readable
+		'''Generate readable size'''
+		def _round(*base):	# internal function to calculate human readable
 			for prefix, b in base:
 				rnd = round(self/b, 2)
 				if rnd >= 1:
@@ -208,8 +215,6 @@ class WinPopen(Popen):
 class Drives:
 	'''Use WMI to get infos about drives'''
 
-	DELAY = 1
-	RETRIES = 10
 	NTFS_LABEL_CHARS = r'abcdefghijklmnopqrstuvwxyz0123456789!§$%&()@-_#=[]{}€'
 	FAT_LABEL_CHARS = r'abcdefghijklmnopqrstuvwxyz0123456789!§$%&()@-_#'
 
@@ -340,7 +345,7 @@ class Drives:
 		return [drives[i] for i in sorted(drives.keys())]
 
 	def get_system_ids(self):
-		'''Get ids if system drives'''
+		'''Get ids of system drives'''
 		ids = set()
 		for os_drive in self._conn.Win32_OperatingSystem():
 			if os_drive.SystemDrive:
