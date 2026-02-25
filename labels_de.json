@@ -62,7 +62,7 @@
     "additional_verify": "Ein Verifikationsdurchgang wird zusätzlich Zeit in Anspruch nehmen",
     "pending_verify": "Verifizierung ausstehend...",
     "wipe_failed": "Löschvorgang ist auf Probleme gestoßen",
-    "verification": "Verifaktion",
+    "verification": "Überprüfung",
     "verification_failed": "Verifizierung war nicht erfolgreich",
     "verification_passed": "Verifizierung erfolgreich",
     "running_diskpart": "Diskpart wird ausgeführt",

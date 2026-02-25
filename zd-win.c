@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.3.0_2026-02-21";
+const char *VERSION = "1.3.1_2026-02-26";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -251,13 +251,11 @@ clock_t print_progress(const target_t *target, const time_t start_time) {
 	printf(", ");
 	time_t passed = time(NULL) - start_time;
 	print_time(passed);
-	printf(" passed");
 	if  ( percent > 0 ) {
 		time_t remain = ( passed * (100 - percent) ) / percent;
-		printf(", ");
+		printf(", ETA");
 		print_time(remain);
-		printf(" remain");
-	} else printf("                 ");
+	} else printf("              ");
 	fflush(stdout);
 	return time(NULL);
 }
@@ -304,28 +302,25 @@ int main(int argc, char **argv) {
 	badblocks_t badblocks;	// to abort after n bad blocks
 	int todo = 0;	// 0 = selective wipe, 1 = all blocks, 2 = 2pass, 3 = verify
 	time_t start_time;	// to measure
-	char *barg = NULL, *farg = NULL, *marg = NULL, *rarg = NULL;	// pointer to command line args
-	while ((opt = getopt(argc, argv, "avxb:f:m:r:")) != -1)	// command line arguments
+	char *garg = NULL, *barg = NULL, *farg = NULL, *larg = NULL, *marg = NULL, *orga = NULL, *rarg = NULL;	// args
+	while ((opt = getopt(argc, argv, "axvg:b:f:m:r:")) != -1)	// command line arguments
 		switch (opt) {
 			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
 			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
 			case 'v': if ( todo == 0 ) { todo = 3; conf.bs = 65536; break; }
-				fprintf(stderr, "Error: too many arguments\n");
-				exit(1);
+			case 'g': if ( todo == 0 ) { todo = 4; conf.bs = 65536; garg = optarg; break; }
+				fprintf(stderr, "Error: too many arguments\n"); exit(1);
 			case 'b': barg = optarg; break;	// get blocksize
 	        case 'f': farg = optarg; break;	// get value to write and/or verify
+			case 'l': larg = optarg; break;	// get value for bytes not to handle at end of target
 			case 'm': marg = optarg; break;	// get value for max badb locks
+			case 'o': marg = optarg; break;	// get value for offset
 			case 'r': rarg = optarg; break;	// get value for max retries
-			case '?':
-				switch (optopt) {
-					case 'b': fprintf(stderr, "Error: option -b requires a value (blocksize)\n"); exit(1);
-					case 'f': fprintf(stderr, "Error: option -f requires a value (integer)\n"); exit(1);
-					default: help(1);
-				}
+			case '?': fprintf(stderr, "Error: unknown option -%c, try zd-win.exe -h for help\n", optopt); exit(1);
 			default: help(1);
 		}
 	if ( argc != optind+1 ) {	// check if there is one input file
-		fprintf(stderr, "Error: one device or file to wipe is required\n");
+		fprintf(stderr, "Error: a valid target device or file is required\n");
 		exit(1);
 	}
 	target.path = argv[optind];
@@ -349,10 +344,10 @@ int main(int argc, char **argv) {
 		memset(&conf.value64, conf.value, sizeof(conf.value64));
 	}
 	badblocks.max = uint_arg(marg, 'm');
-	if ( badblocks.max == -1 ) badblocks.max = 200;	// default
+	if ( badblocks.max < 0 ) badblocks.max = 200;	// default
 	badblocks.retry = uint_arg(rarg, 'r');
-	if ( badblocks.retry == -1 ) badblocks.retry = 200;	// default
-	if ( todo == 3 )	// open to verify (-v)
+	if ( badblocks.retry < 0 ) badblocks.retry = 200;	// default
+	if ( todo > 2 )	// open to verify (-v) or guess (-g)
 		target.file = CreateFile(	// open device/file to read
 			target.path,
 			FILE_READ_DATA,
@@ -397,7 +392,7 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "Error: could not determin size of %s\n", target.path);
 			exit(1);
 		}
-		if ( todo != 3 && !DeviceIoControl(
+		if ( todo < 3 && !DeviceIoControl(
 			target.file,
 			IOCTL_DISK_DELETE_DRIVE_LAYOUT,
 			NULL,
@@ -419,7 +414,7 @@ int main(int argc, char **argv) {
 	time(&start_time);
 	switch (todo) {
 		case 0:	// normal/selective wipe
-			printf("Purging blocks/pages of drive");
+			printf("Purging blocks/pages of");
 			print_parameters(&target, &conf);
 			if ( target.size >= conf.bs ) {
 				ULONGLONG *block = malloc(conf.bs);
@@ -458,13 +453,13 @@ int main(int argc, char **argv) {
 			printf("\nDone, wiping");
 			break;
 		case 1:	// wipe all blocks (-a)
-			printf("Erasing all data of drive");
+			printf("Erasing all data of");
 			print_parameters(&target, &conf);
 			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, wiping");
 			break;
 		case 2:	// 2-pass wipe (-x)
-			printf("Erasing (2x) all data of drive");
+			printf("Erasing (2x) all data of");
 			print_parameters(&target, &conf);
 			printf("Wipe pass 1 of 2\n");
 			for (int i=0; i<conf.bs; i++) conf.block[i] = (BYTE)rand();
@@ -476,7 +471,7 @@ int main(int argc, char **argv) {
 				bad_blocks_error(&badblocks);
 				fflush(stderr);
 			}
-			reset_badblocks(&badblocks);	// verification pass
+			reset_badblocks(&badblocks);
 			reset_pointer(&target);
 			time(&start_time);
 			memset(conf.block, conf.value, conf.bs);
@@ -484,10 +479,10 @@ int main(int argc, char **argv) {
 			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, 2nd pass");
 			break;
-		default:	// verify (-v)
-			printf("Looking for bytes that are not 0x%02x in drive", conf.value);
+		case 3:	// verify (-v)
+			printf("Looking for bytes that are not 0x%02x in", conf.value);
 			print_parameters(&target, &conf);
-			if ( target.size >= conf.bs ) {	// verification pass
+			if ( target.size >= conf.bs ) {
 				DWORD ret;	// to check the returned number of bytes
 				ULONGLONG *block = malloc(conf.bs);
 				clock_t now = print_progress(&target, start_time);
@@ -513,6 +508,16 @@ int main(int argc, char **argv) {
 			}
 			print_progress(&target, start_time);
 			printf("\nDone, verification");
+			break;
+		case 4:	// guess (-g)
+			printf("Guessing if target has been wiped:");
+			print_parameters(&target, &conf);
+			printf("\nDEBUG: optopt=<%s>\n", garg);
+			printf("\nDone, check");
+			break;
+		default:	// something went very wrong when arriving here
+			fprintf(stderr, "Error: unimplemented task / option (todo = %d)\n", todo);
+			exit(1);
 	}
 	print_proc_time(start_time);
 	close_target(&target);
