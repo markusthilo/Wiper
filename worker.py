@@ -53,7 +53,7 @@ class Wipe:
 			if info:
 				msg += f'\n{attr}: {info}'
 		Log.info(f'{msg}\n\n')
-		if self._settings.task != 'v':
+		if self._settings.task != 'v' and self._settings != 'g':
 			self._echo(f'\n{self._labels.additional_verify}\n')
 			old_volume_ids = self._drives.get_children_of(self._settings.target_id)
 			cmd = [self._config.zd_path,
@@ -74,16 +74,17 @@ class Wipe:
 				return True
 			if wipe_errors and not self._settings.task.endswith('v'):
 				return Log.error(self._labels.wipe_failed)
-		if self._settings.task.endswith('v'):
+		if self._settings.task.endswith('v') or self._settings.task.endswith('g'):
 			self._echo(f'\n{self._labels.verification}\n')
 			cmd = [self._config.zd_path,
 				'-f', f'{self._settings.value:02x}',
 				'-b', f'{self._settings.verify_bs}',
 				'-m', f'{self._settings.max_errors}',
 				'-r', f'{self._settings.max_retries}',
-				'-v',
-				self._settings.target_id
-			]
+				f'-{self._settings.task[-1]}']
+			if self._settings.task.endswith('g'):
+				cmd.append(self._settings.g_blocks)
+			cmd.append(self._settings.target_id)
 			verify_proc, verify_errors = self._run_zd(cmd)
 			if verify_proc == True:	# abort on user
 				return True

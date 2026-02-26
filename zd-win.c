@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.4.0-rc1_2026-02-26";
+const char *VERSION = "1.4.0-rc2_2026-02-26";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@ typedef struct target_t {
     HANDLE file;	// file descriptor
 	LONGLONG size;	// the full size to work
 	LONGLONG offset;	// offset to start
-	LONGLONG left;	// the number of bytes to skip at the end
+	LONGLONG omit;	// the number of bytes to skip at the end
 	LONGLONG ptr; // pointer to position in file
 	LONGLONG blocks;	// number of full blocks
 	int leftbytes;	// number of bytes afte last full block
@@ -69,24 +69,19 @@ void help(const int r) {
 		"(or zd-win.exe -h for this help)\n"
 		"\n"
 		"TARGET:\n"
-		"    Physical drive/file\n"
+		"    Physical drive or file\n"
 		"\n"
 		"OPTIONS (optional):\n"
 		"    -a : overwrite all bytes, do not check if already wiped\n"
 		"    -b BLOCK_SIZE : block size for read and write (default is 4096, n*4096 <= 1048576)\n"
+		"    -e BYTES : number of bytes to omit at the end of the target (default is 0)\n"
 		"    -f VALUE : write this byte given in hex instead of 0\n"
-		"    -g BLOCKS: guess if target is clean, BLOCKS is the number of blocks to check\n"
-		"    -l BYTES : number of bytes to spare at the end of the target (default is 0)\n"
+		"    -g BLOCKS : guess if target is clean, BLOCKS is the number of blocks to check\n"
 		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default: 200)\n"
 		"    -o OFFSET : skip OFFSET bytes at the beginning of the target (default: 0)\n"
 		"    -r MAX_RETRIES : maximum retries after read or write error (default: 200)\n"
 		"    -v : verify, do not wipe\n"
-		"    -x : Two pass wipe (1st pass writes random bytes)\n"
-		"\n"
-		"Bad blocks will be listed as offset/[rwu]:\n"
-		"    r: error occured while reading\n"
-		"    w: error occured while writing\n"
-		"    u: block is not wiped (unwiped)\n"
+		"    -x : 2-pass wipe (1st pass writes random bytes)\n"
 		"\n"
 		"Example:\n"
 		"zd-win.exe \\\\.\\PHYSICALDRIVE2\n"
@@ -159,17 +154,19 @@ int check_bytes(const BYTE *block, const config_t *conf, const LONGLONG bs){
 
 /* Print bad blocks to stderr */
 void bad_blocks_error(const badblocks_t *badblocks) {
-	if ( badblocks->write > 0 ) fprintf(stderr, "%d write error(s)\n", badblocks->write);
-	if ( badblocks->read > 0 ) fprintf(stderr, "%d read error(s)\n", badblocks->read);
-	if ( badblocks->diff > 0 ) fprintf(stderr, "%d unclean block(s)\n", badblocks->diff);
+	fprintf(stderr, ": found ");
+	if ( badblocks->write > 0 ) fprintf(stderr, "%d write error(s) occured, ", badblocks->write);
+	if ( badblocks->read > 0 ) fprintf(stderr, "%d read error(s) occured, ", badblocks->read);
+	if ( badblocks->diff > 0 ) fprintf(stderr, "%d differing block(s), ", badblocks->diff);
 }
 
 /* Check for too many bad blocks */
 void check_max_bad_blocks(target_t *target, const badblocks_t *badblocks) {
 	if ( badblocks->read + badblocks->write + badblocks->diff <= badblocks->max ) return;
 	close_target(target);
-	fprintf(stderr, "\nError: too many bad blocks:\n");
+	fprintf(stderr, "\nError");
 	bad_blocks_error(badblocks);
+	fprintf(stderr, "aborting\n");
 	exit(1);
 }
 
@@ -218,8 +215,8 @@ void write_error(target_t *target, const config_t *conf, badblocks_t *badblocks,
 
 /* Print target, block size, offset, left bytes and value */
 void print_parameters(target_t *target, const config_t *conf) {
-	printf(" %s\nBlock size: %lld\nOffset: %lld\nLeft bytes: %lld\nByte value: 0x%02x\n",
-		target->path, conf->bs, target->offset, target->left, conf->value);
+	printf(" %s\nBlock size: %lld bytes\nOffset: %lld bytes\nOmit at end: %lld bytes\nByte value: 0x%02x\n",
+		target->path, conf->bs, target->offset, target->omit, conf->value);
 }
 
 /* Print human readable size */
@@ -320,8 +317,8 @@ int main(int argc, char **argv) {
 	badblocks_t badblocks;	// to abort after n bad blocks
 	int todo = 0;	// 0 = selective wipe, 1 = all blocks, 2 = 2pass, 3 = verify
 	time_t start_time;	// to measure
-	char *garg = NULL, *barg = NULL, *farg = NULL, *larg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL;	// args
-	while ((opt = getopt(argc, argv, "axvg:b:f:l:m:o:r:")) != -1)	// command line arguments
+	char *barg = NULL, *earg = NULL, *farg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL;	// args
+	while ((opt = getopt(argc, argv, "ab:e:f:g:m:o:r:vx")) != -1)	// command line arguments
 		switch (opt) {
 			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
 			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
@@ -331,9 +328,9 @@ int main(int argc, char **argv) {
 				exit(1);
 			case 'b': barg = optarg; break;	// get blocksize
 	        case 'f': farg = optarg; break;	// get value to write and/or verify
-			case 'l': larg = optarg; break;	// get value for bytes not to handle at end of target
+			case 'e': earg = optarg; break;	// get value for bytes skip at the end of target
 			case 'm': marg = optarg; break;	// get value for max bad blocks
-			case 'o': oarg = optarg; break;	// get value for offset
+			case 'o': oarg = optarg; break;	// get value for offset from the beginning of target
 			case 'r': rarg = optarg; break;	// get value for max retries
 			case '?': fprintf(stderr, "Error: unknown option -%c, try zd-win.exe -h for help\n", optopt);
 				exit(1);
@@ -374,10 +371,10 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "Error: offset has to be n * 4096");
 		exit(1);
 	}
-	target.left = ull_arg(larg, 'l');	// bytes left untouched at end of target
-	if ( target.left < 0 ) target.left = 0;	// default
-	if ( target.offset % 4096 != 0 ) {
-		fprintf(stderr, "Error: bytes to spare at end of target has to be n * 4096\n");
+	target.omit = ull_arg(earg, 'e');	// bytes to omit at end of target
+	if ( target.omit < 0 ) target.omit = 0;	// default
+	if ( target.omit % 4096 != 0 ) {
+		fprintf(stderr, "Error: bytes to omit at end of target has to be n * 4096\n");
 		exit(1);
 	}
 	if ( todo > 2 )	// open to verify (-v) or guess (-g)
@@ -439,7 +436,7 @@ int main(int argc, char **argv) {
 			exit(1);
 		}
 	}
-	target.size -= target.offset + target.left;
+	target.size -= target.offset + target.omit;
 	if ( target.size <= 0 ) {
 		fprintf(stderr, "Error: nothing left inbetween offset and bytes to spare at the end of target\n");
 		exit(1);
@@ -511,8 +508,9 @@ int main(int argc, char **argv) {
 			printf("\n1st pass");
 			print_proc_time(start_time);
 			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-				fprintf(stderr, "Warning: bad blocks at 1st pass\n");
+				fprintf(stderr, "Warning");
 				bad_blocks_error(&badblocks);
+				fprintf(stderr, "continuing anyway\n");
 				fflush(stderr);
 			}
 			reset_pointer(&target);
@@ -524,7 +522,7 @@ int main(int argc, char **argv) {
 			printf("\nDone, 2nd pass");
 			break;
 		case 3:	// verify (-v)
-			printf("Looking for bytes that are not 0x%02x in", conf.value);
+			printf("Probing for differing bytes in");
 			print_parameters(&target, &conf);
 			if ( target.size >= conf.bs ) {
 				DWORD ret;	// to check the returned number of bytes
@@ -553,7 +551,7 @@ int main(int argc, char **argv) {
 			printf("\nDone, verification");
 			break;
 		case 4:	// guess (-g)
-			printf("Guessing if target has been wiped:");
+			printf("Checking %d blocks of", conf.btg);
 			print_parameters(&target, &conf);
 			DWORD ret;	// to check the returned number of bytes
 			ULONGLONG *block = malloc(conf.bs);
@@ -588,8 +586,9 @@ int main(int argc, char **argv) {
 	print_proc_time(start_time);
 	close_target(&target);
 	if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
-		fprintf(stderr, "Error: ");
+		fprintf(stderr, "Warning");
 		bad_blocks_error(&badblocks);
+		fprintf(stderr, "target is not clean\n");
 		exit(1);
 	}
 	if ( todo == 3 ) printf("Verification was successful\n");
