@@ -53,20 +53,21 @@ class Wipe:
 			if info:
 				msg += f'\n{attr}: {info}'
 		Log.info(f'{msg}\n\n')
-		if self._settings.task != 'v' and self._settings != 'g':
+		if self._settings.task[0] in 'sax':
 			self._echo(f'\n{self._labels.additional_verify}\n')
 			old_volume_ids = self._drives.get_children_of(self._settings.target_id)
-			cmd = [self._config.zd_path,
-				'-f', f'{self._settings.value:02x}',
+			cmd = [self._config.zd_path]
+			if self._settings.task[0] != 's':
+				cmd.append(f'-{self._settings.task[0]}')
+			cmd.extend([
 				'-b', f'{self._settings.wipe_bs}',
+				'-o', f'{self._settings.w_offset}',
+				'-e', f'{self._settings.w_omit}',
+				'-f', f'{self._settings.value:02x}',
 				'-m', f'{self._settings.max_errors}',
-				'-r', f'{self._settings.max_retries}'
-			]
-			if self._settings.task.startswith('a'):
-				cmd.append('-a')
-			elif self._settings.task.startswith('x'):
-				cmd.append('-x')
-			cmd.append(self._settings.target_id)
+				'-r', f'{self._settings.max_retries}',
+				self._settings.target_id
+			])
 			wipe_proc, wipe_errors = self._run_zd(cmd,
 				msg = self._labels.pending_verify if self._settings.task.endswith('v') else None
 			)
@@ -74,21 +75,22 @@ class Wipe:
 				return True
 			if wipe_errors and not self._settings.task.endswith('v'):
 				return Log.error(self._labels.wipe_failed)
-		if self._settings.task.endswith('v') or self._settings.task.endswith('g'):
+		if self._settings.task[-1] in 'vg':
 			self._echo(f'\n{self._labels.verification}\n')
 			cmd = [self._config.zd_path,
+				f'{self._settings.task[-1]}',
+				'-b', f'{self._settings.wipe_bs}',
+				'-o', f'{self._settings.w_offset}',
+				'-e', f'{self._settings.w_omit}',
 				'-f', f'{self._settings.value:02x}',
-				'-b', f'{self._settings.verify_bs}',
 				'-m', f'{self._settings.max_errors}',
 				'-r', f'{self._settings.max_retries}',
-				f'-{self._settings.task[-1]}']
-			if self._settings.task.endswith('g'):
-				cmd.append(self._settings.g_blocks)
-			cmd.append(self._settings.target_id)
+				self._settings.target_id
+			]
 			verify_proc, verify_errors = self._run_zd(cmd)
 			if verify_proc == True:	# abort on user
 				return True
-			if self._settings.task == 'v':
+			if self._settings.task[0] in 'vg':
 				if verify_errors:
 					return Log.error(self._labels.verification_failed)
 				else:
@@ -159,7 +161,7 @@ class WorkThread(Thread):
 		try:
 			log = Log(self._config,	head=log_head, echo=self._echo)	# start logging
 		except Exception as ex:
-			returncode = ex
+			self._finish(ex)
 		else:
 			CoInitialize()
 			returncode = self._worker.run()
@@ -171,5 +173,4 @@ class WorkThread(Thread):
 					log.path.copy_into(self._worker.assigned_id)
 				except Exception as ex:
 					returncode = ex
-		finally:
 			self._finish(returncode)
