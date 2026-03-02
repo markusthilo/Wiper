@@ -20,7 +20,7 @@
     "value": "Byte value",
     "value_tip": "Select the byte value to overwrite with (or to verify).\nHexadecimal notation is used.",
     "offset": "Byte offset",
-    "offset_tip": "Number of bytes to skip at the beginning nof the target\n(n * 4096, default to ignore fresh partitions: %)",
+    "offset_tip": "Number of bytes to skip at the beginning of the target\n(n * 4096, default to ignore fresh partitions: %)",
     "omit": "Omit bytes",
     "omit_tip": "Number of bytes to skip at the end of the target\n(n * 4096, default to ignore fresh partitions: %)",
     "g_blocks": "Blocks to check",

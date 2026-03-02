@@ -7,9 +7,9 @@
         "sv": "SSD löschen + verifizieren: nur nicht-leere Blöcke überschreiben und jedes Byte prüfen",
         "a": "HDD löschen: jedes Byte überschreiben",
         "ag": "HDD löschen + kursorisch prüfen: jedes Byte überschreiben und kursorisch überprüfen",
-        "av": "HDD löschen + verifizieren: jedes Byte überschreiben und jedes Byteverifizieren",
-        "xv": "Paranoide 3-Pass HDD-Löschung: überschreibe zweimal und jedes Byte prüfen",
-        "g": "Kursorisch prüfen: überprüfe die vorgegeben Anzahl an Blöcken, nicht löschen",
+        "av": "HDD löschen + verifizieren: jedes Byte überschreiben und jedes Byte verifizieren",
+        "xv": "Paranoide 3-Pass HDD-Löschung: zweimal überschreiben und jedes Byte prüfen",
+        "g": "Kursorisch prüfen: überprüfe die vorgegebene Anzahl an Blöcken, nicht löschen",
         "v": "Verifizieren: jedes Byte prüfen, nicht löschen"
     },
     "task_tip": "Wählen Sie die Löschmethode (oder nur verifizieren).\nDie SSD-Löschmethode prüft Block für Block und überschreibt nur\nbelegte Blöcke. HDD-Löschung überschreibt alles.",
@@ -32,7 +32,7 @@
     "label": "Name des Datenträgers",
     "label_tip": "Geben Sie die Volume-Bezeichnung ein, wenn Sie\ndas gelöschte Laufwerk formatieren möchten",
     "head_line": "Log-Kopfzeile",
-    "head_line_tip": "Diese Zeile wird an den Anfang\nder Proitokolldatei geschrieben.",
+    "head_line_tip": "Diese Zeile wird an den Anfang\nder Protokolldatei geschrieben.",
     "create": {
         "gpt": "GPT-Partitionstabelle erstellen",
         "mbr": "MBR-Partitionstabelle erstellen",
