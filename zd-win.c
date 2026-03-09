@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.4.0-rc2_2026-02-26";
+const char *VERSION = "1.4.0_2026-03-09";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -462,8 +462,7 @@ int main(int argc, char **argv) {
 				DWORD ret;	// to check the returned number of bytes
 				clock_t now = print_progress(&target, start_time);
 				for (LONGLONG bc=0; bc<target.blocks; bc++) {
-					if ( !ReadFile(target.file, block, conf.bs, &ret, NULL)
-						|| ret != conf.bs
+					if ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
 						|| check_block(block, &conf) == -1
 					) {	// overwrite block/page
 						set_pointer(&target, 0);
@@ -479,14 +478,12 @@ int main(int argc, char **argv) {
 				if ( target.leftbytes > 0 ) {
 					BYTE *block = malloc(target.leftbytes);
 					DWORD ret;	// to get number of returned bytes
-					if ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL)
-						|| ret != target.leftbytes
-						|| check_bytes(block, &conf, target.leftbytes) == -1
-					) {	// overwrite block/page
-						set_pointer(&target, 0);
-						if ( !WriteFile(target.file, conf.block, target.leftbytes, &ret, NULL)
-							|| ret != target.leftbytes ) write_error(&target, &conf, &badblocks, target.leftbytes);
-					}
+					if ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
+						if ( check_bytes(block, &conf, target.leftbytes) == -1 ) {	// overwrite block/page
+							set_pointer(&target, 0);
+							if ( !WriteFile(target.file, conf.block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
+								write_error(&target, &conf, &badblocks, target.leftbytes);
+						}
 				}
 			}
 			target.ptr = target.size;
@@ -529,12 +526,9 @@ int main(int argc, char **argv) {
 				ULONGLONG *block = malloc(conf.bs);
 				clock_t now = print_progress(&target, start_time);
 				for (LONGLONG bc=0; bc<target.blocks; bc++) {
-					if ( ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
-						&& read_error(&target, &conf, &badblocks, conf.bs) == -1 ) {
-							target.ptr += conf.bs;
-							continue;
-						}
-					if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
+					if ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
+						read_error(&target, &conf, &badblocks, conf.bs);
+					else if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
 					if ( time(NULL) > now ) now = print_progress(&target, start_time);
 					target.ptr += conf.bs;
 				}
@@ -542,9 +536,9 @@ int main(int argc, char **argv) {
 			if ( target.leftbytes > 0 ) {
 				DWORD ret;	// to check the returned number of bytes
 				BYTE *block = malloc(target.leftbytes);
-				if ( ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
-					&& read_error(&target, &conf, &badblocks, target.leftbytes) == -1 ) break;
-				if ( check_bytes(block, &conf, target.leftbytes) == -1 ) wipe_error(&target, &badblocks);
+				if ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
+					read_error(&target, &conf, &badblocks, target.leftbytes);
+				else if ( check_bytes(block, &conf, target.leftbytes) == -1 ) wipe_error(&target, &badblocks);
 				target.ptr = target.size;
 			}
 			print_progress(&target, start_time);
@@ -559,11 +553,10 @@ int main(int argc, char **argv) {
 			LONGLONG qt = target.size / conf.btg;
 			for (LONGLONG bc=0; bc<conf.btg; bc++) {
 				set_pointer(&target, qt * bc);
-				if ( ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
-					&& read_error(&target, &conf, &badblocks, conf.bs) == -1 ) continue;
-				if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
+				if ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
+					read_error(&target, &conf, &badblocks, conf.bs);
+				else if ( check_block(block, &conf) == -1 ) wipe_error(&target, &badblocks);
 				if ( time(NULL) > now ) {
-
 					float percent = (bc * 100) / conf.btg;
 					printf("\r... %d%%, %d / %d blocks, ", (int)percent, bc, conf.btg);
 					time_t passed = time(NULL) - start_time;
