@@ -24,7 +24,6 @@ class Wipe:
 	def _run_zd(self, cmd, msg=None):
 		'''Run zd-win'''
 		Log.info(self._labels.executing.replace('%', f'{self._config.zd_path.name} ' + ' '.join(cmd[1:])))
-		errors = False
 		proc = WinPopen(cmd)
 		for line in proc.stdout:
 			stdout = line.strip()
@@ -42,10 +41,11 @@ class Wipe:
 			if self._kill.is_set():
 				proc.terminate()
 				proc.wait()
-				return True, errors
-		return proc, errors
+				return 'abort'
+		if stderr := proc.stderr.read():
+			return stderr
 
-	def run(self):
+	def run(self):	
 		'''Execute wipe process and/or verification'''
 		self._drives = Drives()
 		msg = f'{self._labels.drive}:\n'
@@ -61,42 +61,38 @@ class Wipe:
 				cmd.append(f'-{self._settings.task[0]}')
 			cmd.extend([
 				'-b', f'{self._settings.wipe_bs}',
-				'-o', f'{self._settings.w_offset}',
-				'-e', f'{self._settings.w_omit}',
+				'-o', f'{self._settings.offset}',
+				'-e', f'{self._settings.omit}',
 				'-f', f'{self._settings.value:02x}',
 				'-m', f'{self._settings.max_errors}',
 				'-r', f'{self._settings.max_retries}',
 				self._settings.target_id
 			])
-			wipe_proc, wipe_errors = self._run_zd(cmd,
+			returncode = self._run_zd(cmd,
 				msg = self._labels.pending_verify if self._settings.task.endswith('v') else None
 			)
-			if wipe_proc == True:	# abort on user
-				return True
-			if wipe_errors and not self._settings.task.endswith('v'):
-				return Log.error(self._labels.wipe_failed)
+			if returncode == 'abort':	# abort on user
+				return 'abort'
+			if returncode:
+				return Log.error(self._labels.wipe_failed.replace('%', returncode))
 		if self._settings.task[-1] in 'vg':
 			self._echo(f'\n{self._labels.verification}\n')
 			cmd = [self._config.zd_path,
-				f'{self._settings.task[-1]}',
+				f'-{self._settings.task[-1]}',
 				'-b', f'{self._settings.wipe_bs}',
-				'-o', f'{self._settings.w_offset}',
-				'-e', f'{self._settings.w_omit}',
+				'-o', f'{self._settings.offset}',
+				'-e', f'{self._settings.omit}',
 				'-f', f'{self._settings.value:02x}',
 				'-m', f'{self._settings.max_errors}',
 				'-r', f'{self._settings.max_retries}',
 				self._settings.target_id
 			]
-			verify_proc, verify_errors = self._run_zd(cmd)
-			if verify_proc == True:	# abort on user
-				return True
-			if self._settings.task[0] in 'vg':
-				if verify_errors:
-					return Log.error(self._labels.verification_failed)
-				else:
-					Log.info(self._labels.verification_passed)
-					return
-		Log.info(self._labels.running_diskpart)
+			returncode = self._run_zd(cmd)
+			if returncode == 'abort':	# abort on user
+				return 'abort'
+			if returncode:
+				return Log.error(self._labels.verification_failed.replace('%', returncode))
+		Log.info(self._labels.verification_passed)
 		if self._settings.create == 'none':
 			return
 		if self._settings.fs == 'none':
@@ -106,6 +102,7 @@ class Wipe:
 				Log.error(ex)
 				return ex
 			return
+		Log.info(self._labels.running_diskpart)
 		new_volume_id = None
 		for id_ in old_volume_ids:
 			if not Path(id_).exists():

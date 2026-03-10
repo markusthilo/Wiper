@@ -5,7 +5,7 @@
 /* License: GPL-3 */
 
 /* Version */
-const char *VERSION = "1.4.0_2026-03-09";
+const char *VERSION = "1.4.0_2026-03-10";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -184,21 +184,20 @@ void wipe_error(target_t *target, badblocks_t *badblocks) {
 }
 
 /* Handle read error */
-int read_error(target_t *target, const config_t *conf, badblocks_t *badblocks, const LONGLONG bs) {
+void read_error(target_t *target, const config_t *conf, badblocks_t *badblocks, const LONGLONG bs) {
 	DWORD ret;	// to check the returned number of bytes
 	BYTE *block = malloc(bs);
 	for (int pass=0; pass<badblocks->retry; pass++) {	// loop retries
 		set_pointer(target, 0);
 		if ( ReadFile(target->file, block, bs, &ret, NULL) && ret == bs ) {
 			free(block);
-			return 0;
+			return;
 		}
 	}
 	free(block);
 	badblocks->read++;	// increase read errors
 	check_max_bad_blocks(target, badblocks);
 	set_pointer(target, bs);	// point to next block
-	return -1;
 }
 
 /* Handle write error */
@@ -368,7 +367,7 @@ int main(int argc, char **argv) {
 	target.offset = ull_arg(oarg, 'o');	// byte offset to start
 	if ( target.offset < 0 ) target.offset = 0;	// default
 	if ( target.offset % 4096 != 0 ) {
-		fprintf(stderr, "Error: offset has to be n * 4096");
+		fprintf(stderr, "Error: offset has to be n * 4096\n");
 		exit(1);
 	}
 	target.omit = ull_arg(earg, 'e');	// bytes to omit at end of target
@@ -442,7 +441,7 @@ int main(int argc, char **argv) {
 		exit(1);
 	}
 	if ( todo == 4 && target.size <= conf.bs * conf.btg << 1 ) {
-		printf("Target is to small for guessing / -g, using full verify / -v\n");
+		printf("Warning: target is to small for guessing / -g, using full verify / -v\n");
 		todo = 3;
 	}
 	target.blocks = target.size / conf.bs;	// full blocks
@@ -462,10 +461,8 @@ int main(int argc, char **argv) {
 				DWORD ret;	// to check the returned number of bytes
 				clock_t now = print_progress(&target, start_time);
 				for (LONGLONG bc=0; bc<target.blocks; bc++) {
-					if ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs )
-						|| check_block(block, &conf) == -1
-					) {	// overwrite block/page
-						set_pointer(&target, 0);
+					if ( !ReadFile(target.file, block, conf.bs, &ret, NULL) || ret != conf.bs || check_block(block, &conf) == -1 ) {
+						set_pointer(&target, 0);	// overwrite block/page
 						OVERLAPPED overlapped = {0};
 						overlapped.Offset = (DWORD)(target.ptr & 0xFFFFFFFF);
 						overlapped.OffsetHigh = (DWORD)(target.ptr >> 32);
@@ -478,8 +475,8 @@ int main(int argc, char **argv) {
 				if ( target.leftbytes > 0 ) {
 					BYTE *block = malloc(target.leftbytes);
 					DWORD ret;	// to get number of returned bytes
-					if ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
-						if ( check_bytes(block, &conf, target.leftbytes) == -1 ) {	// overwrite block/page
+					if ( !ReadFile(target.file, block, target.leftbytes, &ret, NULL) || ret != target.leftbytes
+						|| check_bytes(block, &conf, target.leftbytes) == -1 ) {	// overwrite block/page
 							set_pointer(&target, 0);
 							if ( !WriteFile(target.file, conf.block, target.leftbytes, &ret, NULL) || ret != target.leftbytes )
 								write_error(&target, &conf, &badblocks, target.leftbytes);

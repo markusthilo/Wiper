@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.0-rc2_2026-03-06'
+__version__ = '0.3.0_2026-03-10'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -332,8 +332,27 @@ class Gui(Tk):
 			return
 		return value
 
+	def _disable_settings(self):
+		'''Disable all settings boxes, entries etc.'''
+		self._wipe_bs_box.configure(state='disabled')
+		self._verify_bs_box.configure(state='disabled')
+		self._value_box.configure(state='disabled')
+		self._offset_box.configure(state='disabled')
+		self._omit_box.configure(state='disabled')
+		self._g_blocks_box.configure(state='disabled')
+		self._max_errors_box.configure(state='disabled')
+		self._max_retries_box.configure(state='disabled')
+		self._create_box.configure(state='disabled')
+		self._fs_box.configure(state='disabled')
+		self._label_entry.configure(state='disabled')
+		self._head_line_entry.configure(state='disabled')
+
 	def _check_settings(self, dummy_event=None):
 		'''Check settings from GUI and adjust'''
+		self._disable_settings()
+		self._value_box.configure(state='normal')
+		self._offset_box.configure(state='normal')
+		self._omit_box.configure(state='normal')
 		try:
 			self.settings.task = self._rev_tasks[self._task_box.get()]
 		except:
@@ -347,21 +366,18 @@ class Gui(Tk):
 			self._offset_box.set(self.settings.w_offset)
 			self._omit_box.set(self.settings.w_omit)
 			self._create_box.configure(state='readonly')
-			self._fs_box.configure(state='readonly')
-			self._label_entry.configure(state='normal')
-			self._head_line_entry.configure(state='normal')
 		else:
-			self._wipe_bs_box.configure(state='disabled')
 			self._offset_box.set(self.settings.vg_offset)
 			self._omit_box.set(self.settings.vg_omit)
-			self._create_box.configure(state='disabled')
-			self._fs_box.configure(state='disabled')
-			self._label_entry.configure(state='disabled')
-			self._head_line_entry.configure(state='disabled')
+		if self.settings.task[-1] in 'vg':
+			self._verify_bs_box.configure(state='normal')
 		if self.settings.task[-1] == 'g':
 			self._g_blocks_box.configure(state='normal')
-		else:
-			self._g_blocks_box.configure(state='disabled')
+		if self._rev_create[self._create_box.get()] != 'none' and self.settings.task[0] in 'sax':
+			self._fs_box.configure(state='readonly')
+			if self._rev_fs[self._fs_box.get()] != 'none':
+				self._label_entry.configure(state='normal')
+				self._head_line_entry.configure(state='normal')
 		if wipe_bs := self._get_bs(self._wipe_bs_box):
 			self._wipe_bs_box.set(wipe_bs)
 		if verify_bs := self._get_bs(self._verify_bs_box):
@@ -378,20 +394,19 @@ class Gui(Tk):
 			self._max_errors_box.set(max_errors)
 		if max_retries := self._get_integer(self._max_retries_box):
 			self._max_retries_box.set(max_retries)
-		if self._rev_create[self._create_box.get()] != 'none' and self.settings.task[0] in 'sax':
-			self._fs_box.configure(state='readonly')
-		else:
-			self._fs_box.configure(state='disabled')
-		if ( self._rev_create[self._create_box.get()] != 'none'
-			and self._rev_fs[self._fs_box.get()] != 'none'
-			and self.settings.task[0] in 'sax'
-		):
-			self._label_entry.configure(state='normal')
-			self._head_line_entry.configure(state='normal')
-		else:
-			self._label_entry.configure(state='disabled')
-			self._head_line_entry.configure(state='disabled')
 		return wipe_bs, verify_bs, value, offset, omit, blocks, max_errors, max_retries
+
+	def _update_start_button(self):
+		'''Update start button text an en- or disable'''
+		if self.settings.target_id:
+			self._start_button.configure(state='normal')
+			if self.settings.task[0] in 'sax':
+				self._start_text.set(self.labels.wipe.replace('%', self.settings.target_id))
+			else:
+				self._start_text.set(self.labels.verify.replace('%', self.settings.target_id))
+		else:
+			self._start_text.set(self.labels.select_target)
+			self._start_button.configure(state='disabled')
 
 	def _get_settings(self):
 		'''Get settings from GUI and store into self.settings'''
@@ -488,25 +503,14 @@ class Gui(Tk):
 			showwarning(
 				title = self.labels.warning,
 				message = self.labels.save_settings_warning.replace('%', f'{self.settings.path}'))
-		if self.settings.task != 'v' and not askokcancel(
+		if self.settings.task not in 'vg' and not askokcancel(
 				title = self.labels.warning,
 				message = self.labels.wipe_warning.replace('%', target)
 			):
 				return
 		self._start_button.configure(state='disabled')
 		self._task_box.configure(state='disabled')
-		self._wipe_bs_box.configure(state='disabled')
-		self._verify_bs_box.configure(state='disabled')
-		self._value_box.configure(state='disabled')
-		self._offset_box.configure(state='disabled')
-		self._omit_box.configure(state='disabled')
-		self._g_blocks_box.configure(state='disabled')
-		self._max_errors_box.configure(state='disabled')
-		self._max_retries_box.configure(state='disabled')
-		self._create_box.configure(state='disabled')
-		self._fs_box.configure(state='disabled')
-		self._label_entry.configure(state='disabled')
-		self._head_line_entry.configure(state='disabled')
+		self._disable_settings()
 		self._quit_text.set(self.labels.abort)
 		self._clear_info()
 		self._work_thread = WorkThread(self)
@@ -525,22 +529,12 @@ class Gui(Tk):
 
 	def _reset(self):
 		'''Reset buttons'''
-		self._start_text.set(self.labels.select_target)
-		self._start_button.configure(state='disabled')
-		self._task_box.configure(state='normal')
-		self._wipe_bs_box.configure(state='normal')
-		self._verify_bs_box.configure(state='normal')
-		self._value_box.configure(state='normal')
-		self._offset_box.configure(state='normal')
-		self._omit_box.configure(state='normal')
-		self._value_box.configure(state='normal')
-		self._max_errors_box.configure(state='normal')
-		self._max_retries_box.configure(state='normal')
+		self._work_thread = None
+		self._task_box.configure(state='readonly')
 		self._check_settings()
+		self._update_start_button()
 		self._shutdown.set(False)
 		self._quit_text.set(self.labels.quit)
-		self._work_thread = None
-		self.settings.target_id = None
 		
 	def _quit_app(self):
 		'''Quit app or ask to abort process'''
@@ -567,6 +561,7 @@ class Gui(Tk):
 			background = self._defs.symbol_bg
 		)
 		self._indicator.grid(row=7, column=0, sticky='nsw', padx=self._pad, pady=(0, self._pad))
+		self._info_text.configure(foreground=self._defs.red_fg, background=self._defs.red_bg)
 
 	def _rm_indicator(self):
 		'''Remove indicator'''
@@ -629,7 +624,7 @@ class Gui(Tk):
 
 	def finish(self, returncode):
 		'''Run this when worker has finished copy process'''
-		if returncode == True:
+		if returncode == 'abort':
 			showinfo(title=self.labels.info, message=self.labels.aborted_by_user)
 			self._reset()
 			return
@@ -638,13 +633,13 @@ class Gui(Tk):
 		if isinstance(returncode, Exception):
 			self._enable_warning()
 			showerror(
-				title = self.labels.error, 
+				title = self.labels.error,
 				message = f'{self.labels.aborted_on_error}\n\n{type(returncode)}:\n{returncode}\n\n{format_exc()}'
 			)
-		elif isinstance(returncode, str):
+		elif returncode:
 			self._enable_warning()
-			showwarning(title=self.labels.warning, message=self.labels.process_returned.replace('%', returncode))
-		elif not returncode:
+			showerror(title=self.labels.error, message=f'{returncode}')
+		else:
 			self._info_text.configure(foreground=self._defs.green_fg, background=self._defs.green_bg)
 		self._reset()
 
