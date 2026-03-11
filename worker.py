@@ -72,21 +72,25 @@ class Wipe:
 				msg = self._labels.pending_verify if self._settings.task.endswith('v') else None
 			)
 			if returncode == 'abort':	# abort on user
-				return 'abort'
+				return 'abort' 
 			if returncode:
 				return Log.error(self._labels.wipe_failed.replace('%', returncode))
 		if self._settings.task[-1] in 'vg':
 			self._echo(f'\n{self._labels.verification}\n')
-			cmd = [self._config.zd_path,
-				f'-{self._settings.task[-1]}',
-				'-b', f'{self._settings.wipe_bs}',
+			cmd = [self._config.zd_path]
+			if self._settings.task[-1] == 'v':
+				cmd.append('-v')
+			else:
+				cmd.extend(['-g', f'{self._settings.g_blocks}'])
+			cmd.extend([
+				'-b', f'{self._settings.verify_bs}',
 				'-o', f'{self._settings.offset}',
 				'-e', f'{self._settings.omit}',
 				'-f', f'{self._settings.value:02x}',
 				'-m', f'{self._settings.max_errors}',
 				'-r', f'{self._settings.max_retries}',
 				self._settings.target_id
-			]
+			])
 			returncode = self._run_zd(cmd)
 			if returncode == 'abort':	# abort on user
 				return 'abort'
@@ -153,7 +157,7 @@ class WorkThread(Thread):
 
 	def run(self):
 		'''Run thread'''
-		head_line = self._settings.head_line if self._settings.head_line else ''
+		head_line = self._settings.head_line if self._settings.head_line else self._labels.default_head_line
 		log_head = f'{head_line}\n\n{self._labels.log_head.replace("%", self._config.application)}\n'
 		try:
 			log = Log(self._config,	head=log_head, echo=self._echo)	# start logging

@@ -28,31 +28,31 @@
     
     <h2>Installation / Build</h2>
     
-    <p>Falls Python &gt;= 3.14 und einen C-Compiler noch nicht zur Verfügung stehen , können diese von <a href="https://www.python.org/downloads/">https://www.python.org/downloads/</a> und <a href="https://winlibs.com">https://winlibs.com</a> herunterladen werden. Python benötigt einige zusätzliche Bibliotheken, die mit <code>pip</code> verfügbar sind:</p>
+    <p>Falls Python &gt;= 3.14 und ein C-Compiler noch nicht zur Verfügung stehen, können diese von <a href="https://www.python.org/downloads/">https://www.python.org/downloads/</a> und <a href="https://winlibs.com">https://winlibs.com</a> heruntergeladen werden. Python benötigt einige zusätzliche Bibliotheken, die mit <code>pip</code> verfügbar sind:</p>
     
     <pre><code>python -m pip install pywin32 wmi pyinstaller</code></pre>
     
-    <p>Klonen des Repository, z.B.:</p>
+    <p>Klonen Sie das Repository, z.B.:</p>
     
     <pre><code>git clone https://codeberg.org/markusthilo/Wiper.git</code></pre>
     
-    <p>In den <code>Wiper</code>-Ordner wechseln:</p>
+    <p>Wechseln Sie in den <code>Wiper</code>-Ordner:</p>
     
     <pre><code>cd Wiper</code></pre>
     
-    <p>Das Make-Skript <code>make.py</code> muss angepasst werden. Die Variable PATH_TO_GCC muss auf die <code>gcc</code>-Executable zeigen, z.B.:</p>
+    <p>Bearbeiten Sie <code>make.py</code>. Die Variable PATH_TO_GCC muss auf die <code>gcc</code>-Executable zeigen, z.B.:</p>
     
     <pre><code>PATH_TO_GCC = 'C:/mingw64/bin/gcc.exe'</code></pre>
     
-    <p>Ausführen des Make-Skripts:</p>
+    <p>Führen Sie das Make-Skript aus:</p>
     
     <pre><code>python make.py</code></pre>
     
-    <p>Nun sollten sich <code>zd-win-exe</code>, <code>wiper.exe</code> und einen Unterordner <code>_internal</code> im <code>Wiper</code>-Verzeichnis befinden.</p>
+    <p>Nun sollten sich <code>zd-win-exe</code>, <code>wiper.exe</code> und ein Unterordner <code>_internal</code> im <code>Wiper</code>-Verzeichnis befinden.</p>
     
     <h2>Sprache</h2>
     
-    <p>Standardmäßig wird <code>labels_en.json</code> verwendet. In der GUI kann zu <code>labels_de.json</code> gewechselt wechseln. Eine eigene Sprach-/Label-Datei kann erstellt und <code>config.json</code> anpasst werden:</p>
+    <p>Standardmäßig wird <code>labels_en.json</code> verwendet. In der GUI kann zu <code>labels_de.json</code> gewechselt werden. Eine eigene Sprach-/Label-Datei kann erstellt und in <code>config.json</code> angepasst werden:</p>
     
     <pre><code>    "labels": {
         "English": "labels_en.json",
@@ -61,11 +61,11 @@
     
     <h2>Verwendung</h2>
     
-    <p>Die Datei <code>wiper.exe</code> kann per Doppelklick gestartet werden. Administratorrechte sind erforderlich.</p>
+    <p>Starten Sie die Datei <code>wiper.exe</code>. Administratorrechte sind erforderlich.</p>
     
-    <p>Wenn Python installiert ist, kann <code>python wiper.py</code> direkt in einem Administrator-Terminal / PowerShell-Fenster ausführt werden.</p>
+    <p>Wenn Python installiert ist, kann <code>python wiper.py</code> direkt in einem Administrator-Terminal / PowerShell-Fenster ausgeführt werden.</p>
     
-    <p>Die folgenden Optionen sind implementiert:</p>
+    <p>Die folgenden Aufgaben können kombiniert werden:</p>
     
     <ol>
         <li><strong>SSD löschen:</strong><br>
@@ -74,18 +74,21 @@
         <li><strong>HDD löschen:</strong><br>
         Jedes Byte wird überschrieben. Eine gute Blockgröße könnte 65536 sein. Abhängig von Ihrem System können andere Werte die Schreibgeschwindigkeit verbessern.</li>
         
-        <li><strong>Extra 2-Pass HDD-Löschung:</strong><br>
-        Der erste Durchgang schreibt ein zufälliges blockgroßes Muster und der zweite Durchgang schreibt den angegebenen Wert (standardmäßig 0).</li>
+        <li><strong>Paranoide 3-Pass HDD-Löschung:</strong><br>
+        Der erste Durchgang schreibt ein zufälliges blockgroßes Muster und der zweite Durchgang schreibt den angegebenen Wert (standardmäßig 0). Jedes Byte wird in einem 3. Durchgang verifiziert.</li>
         
-        <li><strong>Nicht löschen, sondern verifizieren:</strong><br>
-        Dies vergleicht jedes Byte mit dem angegebenen Wert (standardmäßig 0). Dies meldet nur dann keine Fehler, wenn das Laufwerk vollständig sauber ist, ohne Dateisystem oder Partitionstabelle.</li>
+        <li><strong>Schnellprüfung:</strong><br>
+        Prüft eine bestimmte Anzahl von Blöcken, um zu erraten, ob das Laufwerk sauber ist. Wenn ein leeres Laufwerk mit Partitionen/Tabelle geprüft wird, erkennt offset = 0 und omit = 0 ein unsauberes Laufwerk. Um dies zu tolerieren, überspringen Sie Blöcke am Anfang und am Ende (z.B. für NTFS) des Laufwerks.</li>
+        
+        <li><strong>Verifizieren:</strong><br>
+        Dies vergleicht jedes Byte mit dem angegebenen Wert (standardmäßig 0). Dies meldet nur dann keine Fehler, wenn das Laufwerk nach dem Offset und vor dem Omit-Wert vollständig sauber ist.</li>
     </ol>
     
     <p>Beim Löschen ist ein zusätzlicher Verifizierungsdurchgang möglich.</p>
     
-    <p>Der Wert bzw. das Byte zum Überschreiben und die Blockgröße zum Schreiben (und Lesen) können festlegt werden. Zusätzlich kann ausgewählt werden, nach wie vielen Lese- oder Schreibfehlern ein Block als fehlerhaft gilt und wie viele fehlerhafte Blöcke toleriert werden, bevor der Lösch- oder Verifizierungsprozess abgebrochen wird.</p>
+    <p>Der Wert bzw. das Byte zum Überschreiben und die Blockgröße zum Schreiben (und Lesen) können festgelegt werden. Zusätzlich kann ausgewählt werden, nach wie vielen Lese- oder Schreibfehlern ein Block als fehlerhaft gilt und wie viele fehlerhafte Blöcke toleriert werden, bevor der Lösch- oder Verifizierungsprozess abgebrochen wird.</p>
     
-    <p>Wird eine Partitionstabelle (GPT oder MBR) und ein Dateisystem (NTFS, exFAT oder FAT32) erstellt, wird eine Protokolldatei auf das neue Volume geschrieben (eine Partition, gesamtes Laufwerk, angegebene Name).</p>
+    <p>Wird eine Partitionstabelle (GPT oder MBR) und ein Dateisystem (NTFS, exFAT oder FAT32) erstellt, wird eine Protokolldatei auf das neue Volume geschrieben (eine Partition, gesamtes Laufwerk, angegebener Name).</p>
     
     <p>Für Geeks:</p>
     

@@ -48,7 +48,7 @@ Launch the executable `wiper.exe`. Administrator privileges are required.
 
 If Python is installed, you can run `python wiper.py` directly within an administrator terminal / PowerShell window.
 
-The following tasks can be executed by Wiper:
+The following tasks can be combined:
 
 1. Wipe SSD:
    Every block is checked and wiped if bytes not equal to the given value/byte (given in hexadecimal notation, 0 by default) are found. This is intended for solid state drives. This avoids unnecessary write operations. Ideally, the block size is set to the page size of the flash memory (usually 4096 or 80192 bytes).
@@ -56,11 +56,14 @@ The following tasks can be executed by Wiper:
 2. Wipe HDD:
    Every byte is overwritten. A good block size might be 65536. Depending on your system, other values might improve the write speed.
 
-3. Extra 2-pass HDD wipe:
-   The first pass writes a random block-sized pattern and the second pass writes the given value (0 by default).
+3. Paranoid 3-pass HDD wipe:
+   The first pass writes a random block-sized pattern and the second pass writes the given value (0 by default). Every byte is verified in a 3rd pass.
 
-4. Do not wipe but verify:
-   This compares every byte with the given value (0 by default). This will only report no errors if the drive is completely clean, with no file system or partition table.
+4. Fast check:
+   Check a given quantity of blocks to guess if the drive is clean. If an empty drive with partitions/table is checked, offset = 0 and omit = 0 will detect an unclean drive. To tolerate this, spare blocks at the beginning and at the end (for e.g. NTFS) of the drive.
+
+5. Verify:
+   This compares every byte with the given value (0 by default). This will only report no errors if the drive after offset and before omit value is completely clean.
 
 When wiping, an additional verification pass is possible.
 

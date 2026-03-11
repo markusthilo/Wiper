@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.0_2026-03-10'
+__version__ = '0.3.0_2026-03-11'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -155,7 +155,7 @@ class Gui(Tk):
 		frame = Frame(self)	### log head line ###
 		frame.grid(row=6, column=0, columnspan=3, sticky='swe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.head_line}:').pack(side='left')
-		self._head_line = StringVar(value=self.settings.head_line)
+		self._head_line = StringVar(value=self.settings.head_line if self.settings.head_line else self.labels.default_head_line)
 		self._head_line_entry = Entry(frame, textvariable=self._head_line)
 		self._head_line_entry.pack(side='right', fill='x', expand=True)
 		Hovertip(frame, self.labels.head_line_tip)
@@ -394,10 +394,6 @@ class Gui(Tk):
 			self._max_errors_box.set(max_errors)
 		if max_retries := self._get_integer(self._max_retries_box):
 			self._max_retries_box.set(max_retries)
-		return wipe_bs, verify_bs, value, offset, omit, blocks, max_errors, max_retries
-
-	def _update_start_button(self):
-		'''Update start button text an en- or disable'''
 		if self.settings.target_id:
 			self._start_button.configure(state='normal')
 			if self.settings.task[0] in 'sax':
@@ -407,6 +403,7 @@ class Gui(Tk):
 		else:
 			self._start_text.set(self.labels.select_target)
 			self._start_button.configure(state='disabled')
+		return wipe_bs, verify_bs, value, offset, omit, blocks, max_errors, max_retries
 
 	def _get_settings(self):
 		'''Get settings from GUI and store into self.settings'''
@@ -437,6 +434,8 @@ class Gui(Tk):
 			self.settings.fs = self.config.default_fs
 		self.settings.label = self._label.get()
 		self.settings.head_line = self._head_line.get()
+		if self.settings.head_line == self.labels.default_head_line:
+			self.settings.head_line = None
 
 	def _set_settings(self):
 		'''Set settings to GUI'''
@@ -464,7 +463,7 @@ class Gui(Tk):
 		except:
 			self._fs_box.set(self.labels.fs[self.config.default_fs])
 		self._label.set(self.settings.label)
-		self._head_line.set(self.settings.head_line)
+		self._head_line.set(self.settings.head_line if self.settings.head_line else self.labels.default_head_line)
 
 	def _start(self):
 		'''Start wiping'''
@@ -532,7 +531,6 @@ class Gui(Tk):
 		self._work_thread = None
 		self._task_box.configure(state='readonly')
 		self._check_settings()
-		self._update_start_button()
 		self._shutdown.set(False)
 		self._quit_text.set(self.labels.quit)
 		

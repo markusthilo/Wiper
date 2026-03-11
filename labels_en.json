@@ -33,10 +33,11 @@
     "label_tip": "Enter the volume label if you want\nto format the wiped drive",
     "head_line": "Head of log",
     "head_line_tip": "This line will be written\nas head of the log file",
+    "default_head_line": "This is the log of the wipe process",
     "create": {
         "gpt": "Create GPT partition table",
         "mbr": "Create MBR partition table",
-        "none": "Do nothing after wiping"
+        "none": "Do not create partition/table"
     },
     "create_tip": "Select partition table to create after wiping.\n'Create GPT partition table' uses the modern standard.\n'Create MBR partition table' is a legacy method for\ndrives up to 2TB maximum.",
     "fs": {
