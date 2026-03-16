@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.0_2026-03-11'
+__version__ = '0.3.1_2026-03-16'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -479,7 +479,7 @@ class Gui(Tk):
 						if isinstance(returncode, int) else self.labels.label_bad_char.replace('%', returncode)
 				)
 				return
-		if self.settings.create != 'none':
+		if self.settings.create != 'none' and self.settings.task[0] in 'sax':
 			size = self._drives.get_drive_info(self.settings.target_id)['Size']
 			if size and size > 0x1FFFFFFFF00:
 				if self.settings.create == 'mbr':
