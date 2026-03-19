@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.1_2026-03-16'
+__version__ = '0.3.1_2026-03-19'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -86,64 +86,75 @@ class Gui(Tk):
 		self._task_box = Combobox(self, values=tuple(self.labels.tasks.values()), state='readonly')
 		self._task_box.grid(row=1, column=0, columnspan=3, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		self._task_box.bind('<<ComboboxSelected>>', self._check_settings)
+		self._task_box.set(self.labels.tasks[self.settings.task])
 		Hovertip(self._task_box, self.labels.task_tip)
 		frame = Frame(self)	### wipe blocksize ###
 		frame.grid(row=2, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.wipe_blocksize}:').pack(side='left')
 		self._wipe_bs_box = Spinbox(frame, from_=4096, to=1048576, increment=4096, width=self._defs.box_width)
 		self._wipe_bs_box.pack(side='right')
+		self._wipe_bs_box.set(self.settings.wipe_ssd_bs if self.settings.task[0] == 's' else self.settings.wipe_hdd_bs)
 		Hovertip(frame, self.labels.wipe_blocksize_tip)
 		frame = Frame(self)	### verify blocksize ###
 		frame.grid(row=2, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.verify_blocksize}: ').pack(side='left')
 		self._verify_bs_box = Spinbox(frame, from_=4096, to=1048576, increment=4096, width=self._defs.box_width)
 		self._verify_bs_box.pack(side='right')
+		self._verify_bs_box.set(self.settings.verify_bs)
 		Hovertip(frame, self.labels.verify_blocksize_tip)
 		frame = Frame(self)	### value ###
 		frame.grid(row=2, column=2, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.value}:').pack(side='left')
 		self._value_box = Spinbox(frame, values=tuple(f'{b:02x}' for b in range(0x100)), width=self._defs.box_width)
 		self._value_box.pack(side='right')
+		self._value_box.set(f'{self.settings.value:02x}')
 		Hovertip(frame, self.labels.value_tip)
 		frame = Frame(self)	### offset ###
 		frame.grid(row=3, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.offset}: ').pack(side='left')
 		self._offset_box = Spinbox(frame, from_=0, to=0x7ffff0000, increment=4096, width=self._defs.box_width)
 		self._offset_box.pack(side='right')
+		self._offset_box.set(self.settings.vg_offset if self.settings.task in 'vg' else self.settings.w_offset)
 		Hovertip(frame, self.labels.offset_tip.replace('%', f'{self.config.default_vg_offset}'))
 		frame = Frame(self)	### omit ###
 		frame.grid(row=3, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.omit}: ').pack(side='left')
 		self._omit_box = Spinbox(frame, from_=0, to=0x7ffff0000, increment=4096, width=self._defs.box_width)
 		self._omit_box.pack(side='right')
+		self._omit_box.set(self.settings.vg_omit if self.settings.task in 'vg' else self.settings.w_omit)
 		Hovertip(frame, self.labels.omit_tip.replace('%', f'{self.config.default_vg_omit}'))
 		frame = Frame(self)	### guess blocks ###
 		frame.grid(row=3, column=2, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.g_blocks}: ').pack(side='left')
 		self._g_blocks_box = Spinbox(frame, from_=1, to=0x7fffffff, width=self._defs.box_width)
 		self._g_blocks_box.pack(side='right')
+		self._g_blocks_box.set(self.settings.g_blocks)
 		Hovertip(frame, self.labels.g_blocks_tip)
 		frame = Frame(self)	### max errors ###
 		frame.grid(row=4, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.max_errors}: ').pack(side='left')
 		self._max_errors_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
 		self._max_errors_box.pack(side='right')
+		self._max_errors_box.set(self.settings.max_errors)
 		Hovertip(frame, self.labels.max_errors_tip)
 		frame = Frame(self)	### max retries ###
 		frame.grid(row=4, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		Label(frame, text=f'{self.labels.max_retries}:').pack(side='left')
 		self._max_retries_box = Spinbox(frame, from_=0, to=0xffff, width=self._defs.box_width)
 		self._max_retries_box.pack(side='right')
+		self._max_retries_box.set(self.settings.max_retries)
 		Hovertip(frame, self.labels.max_retries_tip)
 		self._rev_create = dict(zip(self.labels.create.values(), self.labels.create.keys()))	### create ###
 		self._create_box = Combobox(self, values=tuple(self._rev_create), state='readonly')
 		self._create_box.grid(row=5, column=0, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		self._create_box.bind('<<ComboboxSelected>>', self._check_settings)
+		self._create_box.set(self.labels.create[self.settings.create])
 		Hovertip(self._create_box, self.labels.create_tip)
 		self._rev_fs = dict(zip(self.labels.fs.values(), self.labels.fs))	### fs ###
 		self._fs_box = Combobox(self, values=tuple(self._rev_fs), state='readonly')
 		self._fs_box.grid(row=5, column=1, sticky='nwe', padx=self._pad, pady=(0, self._pad))
 		self._fs_box.bind('<<ComboboxSelected>>', self._check_settings)
+		self._fs_box.set(self.labels.fs[self.settings.fs])
 		Hovertip(self._fs_box, self.labels.fs_tip)
 		frame = Frame(self)	### label ###
 		frame.grid(row=4, rowspan=2, column=2, sticky='swe', padx=self._pad, pady=(0, self._pad))
@@ -194,7 +205,6 @@ class Gui(Tk):
 		self.settings.wipe_bs = self.config.default_wipe_ssd_bs if self.settings.task[0] == 's' else self.config.default_wipe_hdd_bs
 		self.settings.offset = self.config.default_vg_offset if self.settings.task in 'vg' else self.config.default_w_offset
 		self.settings.omit = self.config.default_vg_omit if self.settings.task in 'vg' else self.config.default_w_omit
-		self._set_settings()
 		self._check_settings()
 		self.update_idletasks()	# set minimal size of window
 		self.minsize(int(self._defs.min_width_factor * self.winfo_width()),int(self._defs.min_height_factor * self.winfo_height()))
@@ -277,6 +287,15 @@ class Gui(Tk):
 		self._info_text.configure(foreground=self._info_fg, background=self._info_bg)
 		self._rm_indicator()
 
+	def _get_task(self):
+		'''Get task'''
+		try:
+			self.settings.task = self._rev_tasks[self._task_box.get()]
+		except:
+			self.settings.task = self.config.default_task
+			self._task_box.set(self.labels.tasks[self.settings.task])
+		return self.settings.task
+
 	def _get_bs(self, var):
 		'''Get block size'''
 		try:
@@ -334,6 +353,7 @@ class Gui(Tk):
 
 	def _disable_settings(self):
 		'''Disable all settings boxes, entries etc.'''
+		self._task_box.configure(state='disabled')
 		self._wipe_bs_box.configure(state='disabled')
 		self._verify_bs_box.configure(state='disabled')
 		self._value_box.configure(state='disabled')
@@ -350,50 +370,37 @@ class Gui(Tk):
 	def _check_settings(self, dummy_event=None):
 		'''Check settings from GUI and adjust'''
 		self._disable_settings()
+		self._get_task()
+		self._task_box.configure(state='readonly')
+		if self.settings.task[0] == 's':
+			self._wipe_bs_box.set(self.settings.wipe_ssd_bs)
+		else:
+			self._wipe_bs_box.set(self.settings.wipe_hdd_bs)
+		self._verify_bs_box.set(self.settings.verify_bs)
+		self._value_box.set(f'{self.settings.value:02x}')
 		self._value_box.configure(state='normal')
-		self._offset_box.configure(state='normal')
-		self._omit_box.configure(state='normal')
-		try:
-			self.settings.task = self._rev_tasks[self._task_box.get()]
-		except:
-			self.settings.task = self.config.default_task
 		if self.settings.task[0] in 'sax':
-			if self.settings.task[0] == 's':
-				self._wipe_bs_box.set(self.settings.wipe_ssd_bs)
-			else:
-				self._wipe_bs_box.set(self.settings.wipe_hdd_bs)
-			self._wipe_bs_box.configure(state='normal')
 			self._offset_box.set(self.settings.w_offset)
 			self._omit_box.set(self.settings.w_omit)
+			self._wipe_bs_box.configure(state='normal')
 			self._create_box.configure(state='readonly')
 		else:
 			self._offset_box.set(self.settings.vg_offset)
 			self._omit_box.set(self.settings.vg_omit)
+		self._offset_box.configure(state='normal')
+		self._omit_box.configure(state='normal')
 		if self.settings.task[-1] in 'vg':
 			self._verify_bs_box.configure(state='normal')
+		self._g_blocks_box.set(self.settings.g_blocks)
 		if self.settings.task[-1] == 'g':
 			self._g_blocks_box.configure(state='normal')
+		self._max_errors_box.configure(state='normal')
+		self._max_retries_box.configure(state='normal')
 		if self._rev_create[self._create_box.get()] != 'none' and self.settings.task[0] in 'sax':
 			self._fs_box.configure(state='readonly')
 			if self._rev_fs[self._fs_box.get()] != 'none':
 				self._label_entry.configure(state='normal')
 				self._head_line_entry.configure(state='normal')
-		if wipe_bs := self._get_bs(self._wipe_bs_box):
-			self._wipe_bs_box.set(wipe_bs)
-		if verify_bs := self._get_bs(self._verify_bs_box):
-			self._verify_bs_box.set(verify_bs)
-		if value := self._get_hex_byte(self._value_box):
-			self._value_box.set(f'{value:02x}')
-		if offset := self._get_size(self._offset_box):
-			self._offset_box.set(offset)
-		if omit := self._get_size(self._omit_box):
-			self._omit_box.set(omit)
-		if blocks := self._get_blocks(self._g_blocks_box):
-			self._g_blocks_box.set(blocks)
-		if max_errors := self._get_integer(self._max_errors_box):
-			self._max_errors_box.set(max_errors)
-		if max_retries := self._get_integer(self._max_retries_box):
-			self._max_retries_box.set(max_retries)
 		if self.settings.target_id:
 			self._start_button.configure(state='normal')
 			if self.settings.task[0] in 'sax':
@@ -403,67 +410,70 @@ class Gui(Tk):
 		else:
 			self._start_text.set(self.labels.select_target)
 			self._start_button.configure(state='disabled')
-		return wipe_bs, verify_bs, value, offset, omit, blocks, max_errors, max_retries
 
 	def _get_settings(self):
 		'''Get settings from GUI and store into self.settings'''
-		wipe_bs, verify_bs, value, offset, omit, blocks, max_errors, max_retries = self._check_settings()
-		if self.settings.task[0] == 's':
-			self.settings.wipe_ssd_bs = self.settings.wipe_bs = wipe_bs if wipe_bs else self.config.default_wipe_ssd_bs
+		if self._get_task()[0] == 's':
+			wipe_bs = self._get_bs(self._wipe_bs_box)
+			if not wipe_bs:
+				wipe_bs = self.settings.wipe_ssd_bs
+			self._wipe_bs_box.set(wipe_bs)
+			self.settings.wipe_ssd_bs = self.settings.wipe_bs = wipe_bs
 		elif self.settings.task[0] in 'ax':
-			self.settings.wipe_hdd_bs = self.settings.wipe_bs = wipe_bs if wipe_bs else self.config.default_wipe_hdd_bs
-		self.settings.verify_bs = verify_bs if verify_bs else self.config.default_verify_bs
-		self.settings.value = value if value is not None else self.config.default_value
+			wipe_bs = self._get_bs(self._wipe_bs_box)
+			if not wipe_bs:
+				wipe_bs = self.settings.wipe_hdd_bs
+			self._wipe_bs_box.set(wipe_bs)
+			self.settings.wipe_hdd_bs = wipe_bs
 		if self.settings.task[0] in 'vg':
+			verify_bs = self._get_bs(self._verify_bs_box)
+			if not verify_bs:
+				verify_bs = self.settings.verify_bs
+			self._verify_bs_box.set(verify_bs)
+			self.settings.verify_bs = verify_bs
+		value = self._get_hex_byte(self._value_box)
+		if not value:
+			value = self.settings.value
+		self._value_box.set(f'{value:02x}')
+		self.settings.value = value
+		offset = self._get_size(self._offset_box)
+		omit = self._get_size(self._omit_box)
+		if self.settings.task in 'vg':
 			self.settings.vg_offset = offset if offset is not None else self.config.default_vg_offset
 			self.settings.vg_omit = omit if omit is not None else self.config.default_vg_omit
 		else:
 			self.settings.w_offset = offset if offset is not None else self.config.default_w_offset
 			self.settings.w_omit = omit if omit is not None else self.config.default_w_omit
-		self.settings.max_errors = max_errors if max_errors is not None else self.config.default_max_errors
-		self.settings.max_retries = max_retries if max_retries is not None else self.config.default_max_retries
 		if self.settings.task[-1] == 'g':
-			self.settings.g_blocks = blocks if blocks is not None else self.config.default_g_blocks
+			blocks = self._get_blocks(self._g_blocks_box)
+			self._g_blocks_box.set(blocks)
+			self.settings.g_blocks = blocks
+		max_errors = self._get_integer(self._max_errors_box)
+		if not max_errors:
+			max_errors = self.settings.max_errors
+		self._max_errors_box.set(max_errors)
+		self.settings.max_errors = max_errors
+		max_retries = self._get_integer(self._max_retries_box)
+		if not max_retries:
+			max_retries = self.settings.max_retries
+		self._max_retries_box.set(max_retries)
+		self.settings.max_retries = max_retries
+		if self.settings.task in 'vg':
+			return
 		try:
 			self.settings.create = self._rev_create[self._create_box.get()]
 		except:
 			self.settings.create = self.config.default_create
+			self._create_box.set(self.labels.create[self.settings.create])
 		try:
 			self.settings.fs = self._rev_fs[self._fs_box.get()]
 		except:
 			self.settings.fs = self.config.default_fs
+			self._fs_box.set(self.labels.fs[self.settings.fs])
 		self.settings.label = self._label.get()
-		self.settings.head_line = self._head_line.get()
+		self.settings.head_line = self._head_line.get().strip()
 		if self.settings.head_line == self.labels.default_head_line:
 			self.settings.head_line = None
-
-	def _set_settings(self):
-		'''Set settings to GUI'''
-		try:
-			self._task_box.set(self.labels.tasks[self.settings.task])
-		except:
-			self._task_box.set(self.labels.tasks[self.config.default_task])
-		self._wipe_bs_box.set(self.settings.wipe_bs)
-		self._verify_bs_box.set(self.settings.verify_bs)
-		try:
-			self._value_box.set(f'{self.settings.value:02x}')
-		except:
-			self._value_box.set(f'{self.settings.value:02x}')
-		self._offset_box.set(self.settings.offset)
-		self._omit_box.set(self.settings.omit)
-		self._g_blocks_box.set(self.settings.g_blocks)
-		self._max_retries_box.set(self.settings.max_retries)
-		self._max_errors_box.set(self.settings.max_errors)
-		try:
-			self._create_box.set(self.labels.create[self.settings.create])
-		except:
-			self._create_box.set(self.labels.create[self.config.default_create])
-		try:
-			self._fs_box.set(self.labels.fs[self.settings.fs])
-		except:
-			self._fs_box.set(self.labels.fs[self.config.default_fs])
-		self._label.set(self.settings.label)
-		self._head_line.set(self.settings.head_line if self.settings.head_line else self.labels.default_head_line)
 
 	def _start(self):
 		'''Start wiping'''
