@@ -21,9 +21,43 @@ class Wipe:
 		self._script_path = self._config.local_path / f'diskpart_{getpid():04x}.txt'	# path to script for diskpart
 		self.assigned_id = None		# assigned volume after new partition was created
 
-	def _run_zd(self, cmd, msg=None):
+	def _run_zd(self, task, bs, offset, omit, value, max_errors, max_retries, target_id, g_blocks=None, msg=None):
 		'''Run zd-win'''
-		Log.info(self._labels.executing.replace('%', f'{self._config.zd_path.name} ' + ' '.join(cmd[1:])))
+		cmd = [self._config.zd_path]
+		string = self._config.zd_path.name
+		if task == 's':
+			if bs == 4096:
+				bs = None
+		else:
+			if bs == 65536:
+				bs = None
+			if task == 'g':
+				cmd.extend(['-g', f'{g_blocks}'])
+				string += f' -g {g_blocks}'
+			else:
+				cmd.append(f'-{task}')
+				string += f' -{task}'
+		if bs:
+			cmd.extend(['-b', f'{bs}'])
+			string += f' -b {bs}'
+		if offset:
+			cmd.extend(['-o', f'{offset}'])
+			string += f' -o {offset}'
+		if omit:
+			cmd.extend(['-e', f'{omit}'])
+			string += f' -e {omit}'
+		if value:
+			cmd.extend(['-f', f'{value:02x}'])
+			string += f' -f {value:02x}'
+		if max_errors != 200:
+			cmd.extend(['-m', f'{max_errors}'])
+			string += f' -m {max_errors}'
+		if max_retries != 200:
+			cmd.extend(['-r', f'{max_retries}'])
+			string += f' -r {max_retries}'
+		cmd.append(target_id)
+		string += f' {target_id}'
+		Log.info(self._labels.executing.replace('%', string))
 		proc = WinPopen(cmd)
 		for line in proc.stdout:
 			stdout = line.strip()
@@ -56,19 +90,15 @@ class Wipe:
 		if self._settings.task[0] in 'sax':
 			self._echo(f'\n{self._labels.additional_verify}\n')
 			old_volume_ids = self._drives.get_children_of(self._settings.target_id)
-			cmd = [self._config.zd_path]
-			if self._settings.task[0] != 's':
-				cmd.append(f'-{self._settings.task[0]}')
-			cmd.extend([
-				'-b', f'{self._settings.wipe_bs}',
-				'-o', f'{self._settings.offset}',
-				'-e', f'{self._settings.omit}',
-				'-f', f'{self._settings.value:02x}',
-				'-m', f'{self._settings.max_errors}',
-				'-r', f'{self._settings.max_retries}',
-				self._settings.target_id
-			])
-			returncode = self._run_zd(cmd,
+			returncode = self._run_zd(
+				self._settings.task[0],
+				self._settings.wipe_bs,
+				self._settings.offset,
+				self._settings.omit,
+				self._settings.value,
+				self._settings.max_errors,
+				self._settings.max_retries,
+				self._settings.target_id,
 				msg = self._labels.pending_verify if self._settings.task.endswith('v') else None
 			)
 			if returncode == 'abort':	# abort on user
@@ -77,27 +107,23 @@ class Wipe:
 				return Log.error(self._labels.wipe_failed.replace('%', returncode))
 		if self._settings.task[-1] in 'vg':
 			self._echo(f'\n{self._labels.verification}\n')
-			cmd = [self._config.zd_path]
-			if self._settings.task[-1] == 'v':
-				cmd.append('-v')
-			else:
-				cmd.extend(['-g', f'{self._settings.g_blocks}'])
-			cmd.extend([
-				'-b', f'{self._settings.verify_bs}',
-				'-o', f'{self._settings.offset}',
-				'-e', f'{self._settings.omit}',
-				'-f', f'{self._settings.value:02x}',
-				'-m', f'{self._settings.max_errors}',
-				'-r', f'{self._settings.max_retries}',
-				self._settings.target_id
-			])
-			returncode = self._run_zd(cmd)
+			returncode = self._run_zd(
+				self._settings.task[-1],
+				self._settings.verify_bs,
+				self._settings.offset,
+				self._settings.omit,
+				self._settings.value,
+				self._settings.max_errors,
+				self._settings.max_retries,
+				self._settings.target_id,
+				g_blocks = self._settings.g_blocks if self._settings.task[-1] == 'g' else None
+			)
 			if returncode == 'abort':	# abort on user
 				return 'abort'
 			if returncode:
 				return Log.error(self._labels.verification_failed.replace('%', returncode))
-		Log.info(self._labels.verification_passed)
-		if self._settings.create == 'none':
+			Log.info(self._labels.verification_passed)
+		if self._settings.task in 'vg' or self._settings.create == 'none':
 			return
 		if self._settings.fs == 'none':
 			try:

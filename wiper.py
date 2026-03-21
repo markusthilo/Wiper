@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.1_2026-03-19'
+__version__ = '0.3.1_2026-03-21'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -439,11 +439,11 @@ class Gui(Tk):
 		offset = self._get_size(self._offset_box)
 		omit = self._get_size(self._omit_box)
 		if self.settings.task in 'vg':
-			self.settings.vg_offset = offset if offset is not None else self.config.default_vg_offset
-			self.settings.vg_omit = omit if omit is not None else self.config.default_vg_omit
+			self.settings.offset = self.settings.vg_offset = offset if offset is not None else self.config.default_vg_offset
+			self.settings.omit = self.settings.vg_omit = omit if omit is not None else self.config.default_vg_omit
 		else:
-			self.settings.w_offset = offset if offset is not None else self.config.default_w_offset
-			self.settings.w_omit = omit if omit is not None else self.config.default_w_omit
+			self.settings.offset = self.settings.w_offset = offset if offset is not None else self.config.default_w_offset
+			self.settings.omit = self.settings.w_omit = omit if omit is not None else self.config.default_w_omit
 		if self.settings.task[-1] == 'g':
 			blocks = self._get_blocks(self._g_blocks_box)
 			self._g_blocks_box.set(blocks)
@@ -494,17 +494,17 @@ class Gui(Tk):
 			if size and size > 0x1FFFFFFFF00:
 				if self.settings.create == 'mbr':
 					answer = askyesnocancel(title=self.labels.warning, message=self.labels.from_mbr_to_gpt)
-					if answer == True:
+					if answer is True:
 						self.settings.create = 'gpt'
 						self._create_box.set(self.labels.create[self.settings.create])
-					elif answer != False:
+					elif answer is False:
 						return
 				if self.settings.fs == 'fat32':
 					answer = askyesnocancel(title=self.labels.warning, message=self.labels.from_fat32_to_exfat)
-					if answer == True:
+					if answer is True:
 						self.settings.fs = 'exfat'
 						self._fs_box.set(self.labels.fs[self.settings.fs])
-					elif answer != False:
+					elif answer is not False:
 						return
 		try:
 			self.settings.save()
