@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.1_2026-03-21'
+__version__ = '0.3.2_2026-05-22'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -517,11 +517,11 @@ class Gui(Tk):
 				message = self.labels.wipe_warning.replace('%', target)
 			):
 				return
-		self._start_button.configure(state='disabled')
-		self._task_box.configure(state='disabled')
-		self._disable_settings()
 		self._quit_text.set(self.labels.abort)
 		self._clear_info()
+		self._disable_settings()
+		self._start_button.configure(state='disabled')
+		self._task_box.configure(state='disabled')
 		self._work_thread = WorkThread(self)
 		self._work_thread.start()
 
