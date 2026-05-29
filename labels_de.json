@@ -60,6 +60,7 @@
     "abort": "Löschen abbrechen",
     "abort_warning": "Prozess läuft!\nMöchten Sie abbrechen und die Anwendung beenden?",
     "error": "Fehler",
+    "zd_not_found": "zd-win.exe wurde nicht gefunden unter %",
     "admin_required": "Administratorrechte sind erforderlich, um % auszuführen",
     "label_too_long": "Dateisystem-Bezeichnung ist zu lang (max. % Zeichen für den angegebenen Typ)",
     "label_bad_char": "Dateisystem-Bezeichnung enthält ungültiges Zeichen: %",
@@ -84,5 +85,6 @@
     "executing": "Wird ausgeführt: %",
     "info": "Info",
     "aborted_by_user": "Prozess wurde vom Benutzer abgebrochen",
+    "aborted": "Prozess wurde abgebrochen",
     "finished": "Prozess wurde abgeschlossen"
 }

@@ -60,6 +60,7 @@
     "abort": "Abort wiping",
     "abort_warning": "Process is running!\nDo you want to abort and exit the application?",
     "error": "Error",
+    "zd_not_found": "zd-win.exe not found at %",
     "admin_required": "Administrator privileges are required to run %",
     "label_too_long": "File system label is too long (max. % characters for given type)",
     "label_bad_char": "File system label contains bad character: %",
@@ -84,5 +85,6 @@
     "executing": "Executing: %",
     "info": "Info",
     "aborted_by_user": "Process was aborted by user",
+    "aborted": "Process was aborted",
     "finished": "Process has finished"
 }

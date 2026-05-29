@@ -6,7 +6,7 @@ from os import getpid
 from threading import Thread, Event
 from pythoncom import CoInitialize, CoUninitialize
 from time import sleep
-from classes_wiper import Logger as Log, Drives, WinPopen
+from classes import Logger as Log, Drives, WinPopen
 
 class Wipe:
 	'''Wipe disk'''
@@ -192,7 +192,10 @@ class WorkThread(Thread):
 		else:
 			CoInitialize()
 			returncode = self._worker.run()
-			log.info(self._labels.finished)
+			if returncode:
+				log.info(self._labels.aborted)
+			else:
+				log.info(self._labels.finished)
 			CoUninitialize()
 			log.close()
 			if self._worker.assigned_id:

@@ -3,7 +3,7 @@
 
 __application__ = 'Wiper'
 __description__ = 'Windows GUI tool to securely wipe drives with option to treat SSDs gently.'
-__version__ = '0.3.2_2026-05-22'
+__version__ = '0.3.2_2026-05-29'
 __status__ = 'Testing'
 __license__ = 'GPL-3'
 __author__ = 'Markus Thilo'
@@ -23,7 +23,7 @@ from tkinter.scrolledtext import ScrolledText
 from tkinter.messagebox import showerror, askokcancel, askyesno, askyesnocancel, showwarning, showinfo
 from idlelib.tooltip import Hovertip
 from worker import WorkThread
-from classes_wiper import Config, Json, Settings, Drives
+from classes import Config, Json, Settings, Drives
 
 class Gui(Tk):
 	'''GUI look and feel'''
@@ -208,6 +208,10 @@ class Gui(Tk):
 		self._check_settings()
 		self.update_idletasks()	# set minimal size of window
 		self.minsize(int(self._defs.min_width_factor * self.winfo_width()),int(self._defs.min_height_factor * self.winfo_height()))
+		if not self.config.zd_path.is_file():
+			msg = self.labels.zd_not_found.replace('%', f'{self.config.zd_path}')
+			showerror(self.labels.error, msg)
+			raise SystemExit(msg)
 		if windll.shell32.IsUserAnAdmin() == 0:
 			msg = self.labels.admin_required.replace('%', __application__)
 			showerror(self.labels.error, msg)
@@ -520,6 +524,7 @@ class Gui(Tk):
 		self._quit_text.set(self.labels.abort)
 		self._clear_info()
 		self._disable_settings()
+		self._drive_tree.bind('<Button-1>', lambda dummy: 'break')
 		self._start_button.configure(state='disabled')
 		self._task_box.configure(state='disabled')
 		self._work_thread = WorkThread(self)
@@ -539,6 +544,7 @@ class Gui(Tk):
 	def _reset(self):
 		'''Reset buttons'''
 		self._work_thread = None
+		self._drive_tree.bind('<Button-1>', self._select_drive)
 		self._task_box.configure(state='readonly')
 		self._check_settings()
 		self._shutdown.set(False)
@@ -632,6 +638,9 @@ class Gui(Tk):
 
 	def finish(self, returncode):
 		'''Run this when worker has finished copy process'''
+
+		print(returncode)	### DEBUG
+
 		if returncode == 'abort':
 			showinfo(title=self.labels.info, message=self.labels.aborted_by_user)
 			self._reset()
