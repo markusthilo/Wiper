@@ -1,0 +1,31 @@
+local_path = "$HOME/AppData/Local/Wiper/"
+settings_name = "settings.json"
+log_name = "%_wiper_log.txt"
+log_level = "info"
+keep_log = 30
+zd_path = "$APP/zd-win.exe"
+labels_dir_path = "$APP/"
+refresh_ms = 2000
+default_lang = "English"
+default_task = "sv"
+default_wipe_ssd_bs = 4096
+default_wipe_hdd_bs = 65536
+default_verify_bs = 65536
+default_value = 0
+default_w_offset = 0
+default_w_omit = 0
+default_vg_offset = 13639680
+default_vg_omit = 2023424
+default_g_blocks = 10000
+default_max_errors = 200
+default_max_retries = 200
+default_create = "gpt"
+default_fs = "exfat"
+default_label = "Volume"
+default_head_line = ""
+assign_attempts = 10
+shutdown_delay = 60
+
+[labels]
+English = "labels_en.toml"
+Deutsch = "labels_de.toml"

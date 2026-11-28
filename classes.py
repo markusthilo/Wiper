@@ -3,6 +3,7 @@
 
 import logging
 from json import load, dump
+from tomllib import load as load_toml
 from pathlib import Path
 from time import strftime, time
 from sys import exc_info
@@ -11,12 +12,12 @@ from subprocess import Popen, PIPE, STARTUPINFO, STARTF_USESHOWWINDOW
 from wmi import WMI
 
 class Config:
-	'''Load configuration file in JSON format'''
+	'''Load configuration file in TOML format'''
 
 	def __init__(self, app_dir_path):
 		'''Read config file'''
-		with app_dir_path.joinpath('config.json').open(encoding='utf-8') as fp:
-			for key, value in load(fp).items():
+		with app_dir_path.joinpath('config.toml').open('rb') as fp:
+			for key, value in load_toml(fp).items():
 				if key.endswith('_path'):
 					if value.startswith('$HOME/') or value.startswith('$HOME\\'):
 						self.__dict__[key] = Path().home().joinpath(value[6:]).resolve()
@@ -24,7 +25,7 @@ class Config:
 						self.__dict__[key] = app_dir_path.joinpath(value[5:]).resolve()
 					else:
 						self.__dict__[key] = Path(value).resolve()
-				else:	
+				else:
 					self.__dict__[key] = value
 
 class Settings:
@@ -66,14 +67,18 @@ class Settings:
 		with self.path.open('w', encoding='utf-8') as fp:
 			dump({key: self.__dict__[key] for key in self._keys}, fp)
 
-class Json:
-	'''Read JSON file'''
+class Toml:
+	'''Read TOML file (labels etc.)'''
 
 	def __init__(self, path):
 		'''Read labels file'''
-		with path.open(encoding='utf-8') as fp:
-			for key, value in load(fp).items():
+		with path.open('rb') as fp:
+			for key, value in load_toml(fp).items():
 				self.__dict__[key] = value
+
+
+# Backward-compatible alias
+Json = Toml
 
 class Logger:
 	'''Handle logging'''

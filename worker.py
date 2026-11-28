@@ -47,8 +47,8 @@ class Wipe:
 			cmd.extend(['-e', f'{omit}'])
 			string += f' -e {omit}'
 		if value:
-			cmd.extend(['-f', f'{value:02x}'])
-			string += f' -f {value:02x}'
+			cmd.extend(['-c', f'{value:02x}'])
+			string += f' -c {value:02x}'
 		if max_errors != 200:
 			cmd.extend(['-m', f'{max_errors}'])
 			string += f' -m {max_errors}'

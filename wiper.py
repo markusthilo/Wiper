@@ -23,7 +23,30 @@ from tkinter.scrolledtext import ScrolledText
 from tkinter.messagebox import showerror, askokcancel, askyesno, askyesnocancel, showwarning, showinfo
 from idlelib.tooltip import Hovertip
 from worker import WorkThread
-from classes import Config, Json, Settings, Drives
+from classes import Config, Toml, Settings, Drives
+
+class GuiDefs:
+	'''Hardcoded GUI layout / look (formerly gui.json)'''
+	appicon = 'appicon.png'
+	pad_factor = 1
+	row_weights = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+	row_min_heights = [10, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	column_weights = [1, 1, 1]
+	column_min_widths = [20, 20, 20]
+	min_height_factor = 0.5
+	min_width_factor = 1
+	tree_id = 16
+	tree_info = 20
+	tree_size = 12
+	box_width = 10
+	start_button_width = 28
+	green_fg = 'black'
+	green_bg = 'pale green'
+	red_fg = 'black'
+	red_bg = 'coral'
+	symbol_factor = 4
+	symbol_fg = 'red'
+	symbol_bg = 'white'
 
 class Gui(Tk):
 	'''GUI look and feel'''
@@ -33,12 +56,12 @@ class Gui(Tk):
 		self._app_dir_path = Path(__file__).parent if Path(__executable__).stem.startswith('python') else Path(__executable__).parent
 		self.config = Config(self._app_dir_path)
 		self.config.application = f'{__application__} v{__version__}'
-		self._defs = Json(self.config.gui_path)
+		self._defs = GuiDefs
 		self.settings = Settings(self.config)
 		try:
-			self.labels = Json(self.config.labels_dir_path / self.config.labels[self.settings.lang])
+			self.labels = Toml(self.config.labels_dir_path / self.config.labels[self.settings.lang])
 		except:
-			self.labels = Json(self.config.labels_dir_path / self.config.labels[self.config.default_lang])
+			self.labels = Toml(self.config.labels_dir_path / self.config.labels[self.config.default_lang])
 		self._drives = Drives()	# object for everything around drives
 		self._work_thread = None	# thread doing the work while running
 		self.settings.target_id = None	# id of the drive to wipe

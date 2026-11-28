@@ -20,27 +20,30 @@ Change into the `Wiper` folder
 ```
 cd Wiper
 ```
-and edit `make.py`. The variable PATH_TO_GCC must point to your `gcc` executable, e.g.:
+Cross-compile from Linux (MinGW):
 ```
-PATH_TO_GCC = 'C:/mingw64/bin/gcc.exe'
+./make-exe.sh
 ```
-Run the make script:
+This builds `zd-win.exe` and the native Win32 `wiper.exe` (from `wiper.c`).
+
+Alternatively on Windows, edit `make.py` so PATH_TO_GCC points to your `gcc`, then:
 ```
 python make.py
 ```
-Now you should have `zd-win-exe`, `wiper.exe` and a subfolder `_internal` in your `Wiper` directory.
+(that path still packages the Python GUI via PyInstaller into `wiper.exe` + `_internal`).
 
 ## Language
 
-By default `labels_en.json` is used. You can change to `labels_de.json` in the GUI. You can create your own language/labels file and adopt
+By default `labels_en.toml` is used. You can change to `labels_de.toml` in the GUI. You can create your own language/labels file and adopt
 
+```toml
+[labels]
+English = "labels_en.toml"
+Deutsch = "labels_de.toml"
 ```
-    "labels": {
-        "English": "labels_en.json",
-        "Deutsch": "labels_de.json"
-    },
-```
-in `config.json`. 
+in `config.toml`.
+
+GUI layout constants are hardcoded in `wiper.c` / `wiper.py` (formerly `gui.json`). 
 
 ## Usage
 
