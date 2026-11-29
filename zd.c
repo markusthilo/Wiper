@@ -128,18 +128,20 @@ void help(const int r) {
 		"    Block device or file (e.g. /dev/sdb, /dev/nvme0n1)\n"
 		"\n"
 		"OPTIONS (optional):\n"
-		"    -a : overwrite all bytes, do not check if already wiped\n"
+		"    -a : overwrite every byte with 0x00 (no firmware erase, no empty-page skip)\n"
 		"    -b BLOCK_SIZE : block size for read and write (default is 4096, n*4096 <= 1048576)\n"
-		"    -c VALUE : write this byte given in hex instead of 0\n"
 		"    -e BYTES : number of bytes to omit at the end of the target (default is 0)\n"
-		"    -f : firmware secure erase / sanitize (SATA or NVMe flash), fallback to selective wipe\n"
 		"    -g BLOCKS : guess if target is clean, BLOCKS is the number of blocks to check\n"
 		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default: 200)\n"
 		"    -o OFFSET : skip OFFSET bytes at the beginning of the target (default: 0)\n"
 		"    -r MAX_RETRIES : maximum retries after read or write error (default: 200)\n"
 		"    -t THREADS : worker threads for wipe/verify (default: 2 x CPU count, max 64)\n"
-		"    -v : verify, do not wipe\n"
-		"    -x : 2-pass wipe (1st pass writes random bytes)\n"
+		"    -v : verify every byte is 0x00, do not wipe\n"
+		"    -x : 2-pass wipe (1st pass random, 2nd pass 0x00)\n"
+		"\n"
+		"Default (no -a/-x/-v/-g):\n"
+		"    Try firmware secure erase / sanitize first; if unavailable,\n"
+		"    selectively overwrite non-empty pages/blocks with 0x00.\n"
 		"\n"
 		"Example:\n"
 		"zd /dev/sdb\n"
@@ -260,11 +262,11 @@ void write_error(target_t *target, const config_t *conf, badblocks_t *badblocks,
 	set_pointer(target, bs);
 }
 
-/* Print target, block size, offset, left bytes and value */
+/* Print target, block size, offset, left bytes (fill is always 0x00) */
 void print_parameters(target_t *target, const config_t *conf) {
-	printf(" %s\nBlock size: %lld bytes\nOffset: %lld bytes\nOmit at end: %lld bytes\nByte value: 0x%02x\n",
+	printf(" %s\nBlock size: %lld bytes\nOffset: %lld bytes\nOmit at end: %lld bytes\nOverwrite byte: 0x00\n",
 		target->path, (long long)conf->bs, (long long)target->offset,
-		(long long)target->omit, conf->value);
+		(long long)target->omit);
 }
 
 /* Print human readable size */
@@ -809,22 +811,20 @@ int main(int argc, char **argv) {
 	int todo = 0;
 	int nthreads = default_workers();
 	time_t start_time;
-	char *barg = NULL, *carg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL, *targ = NULL;
+	char *barg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL, *targ = NULL;
 	struct stat st;
 	uint64_t blksize = 0;
 	int flags;
 
-	while ((opt = getopt(argc, argv, "ab:c:e:fg:m:o:r:t:vx")) != -1)
+	while ((opt = getopt(argc, argv, "ab:e:g:m:o:r:t:vx")) != -1)
 		switch (opt) {
 			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
 			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
 			case 'v': if ( todo == 0 ) { todo = 3; conf.bs = 65536; break; }
 			case 'g': if ( todo == 0 ) { todo = 4; conf.bs = 65536; garg = optarg; break; }
-			case 'f': if ( todo == 0 ) { todo = 5; break; }
 				fprintf(stderr, "Error: too many arguments\n");
 				exit(1);
 			case 'b': barg = optarg; break;
-			case 'c': carg = optarg; break;
 			case 'e': earg = optarg; break;
 			case 'm': marg = optarg; break;
 			case 'o': oarg = optarg; break;
@@ -855,17 +855,8 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "Error: could not allocate aligned block buffer\n");
 		exit(1);
 	}
-	conf.value = 0;
+	conf.value = 0;	/* always overwrite / verify with 0x00 */
 	conf.value64 = 0;
-	if ( carg != NULL ) {
-		unsigned long cvalue = strtoul(carg, NULL, 16);
-		if ( cvalue > 0xff ) {
-			fprintf(stderr, "Error: value has to be inbetween 0 and 0xff\n");
-			exit(1);
-		}
-		conf.value = (uint8_t)cvalue;
-		memset(&conf.value64, conf.value, sizeof(conf.value64));
-	}
 	badblocks.max = uint_arg(marg, 'm');
 	if ( badblocks.max < 0 ) badblocks.max = 200;
 	badblocks.retry = uint_arg(rarg, 'r');
@@ -941,24 +932,35 @@ int main(int argc, char **argv) {
 
 	switch (todo) {
 		case 0:
-			printf("Purging blocks/pages of");
+			printf("Default wipe of");
 			print_parameters(&target, &conf);
+			printf("Step 1/2: trying firmware secure erase / sanitize...\n");
+			fflush(stdout);
+			if ( flash_secure_erase(&target) == 0 ) {
+				printf("Done, firmware secure erase / sanitize\n");
+				break;
+			}
+			printf("Step 2/2: firmware erase unavailable — selective overwrite of non-empty pages with 0x00\n");
+			fflush(stdout);
+			reset_pointer(&target);
+			reset_badblocks(&badblocks);
+			time(&start_time);
 			wipe_selective(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
+			printf("\nDone, selective wipe with 0x00");
 			break;
 		case 1:
-			printf("Erasing all data of");
+			printf("Full overwrite with 0x00 of");
 			print_parameters(&target, &conf);
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
+			printf("\nDone, full overwrite with 0x00");
 			break;
 		case 2:
-			printf("Erasing (2x) all data of");
+			printf("2-pass overwrite of");
 			print_parameters(&target, &conf);
-			printf("Wipe pass 1 of 2\n");
+			printf("Wipe pass 1 of 2: random bytes\n");
 			for (int i = 0; i < conf.bs; i++) conf.block[i] = (uint8_t)rand();
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\n1st pass");
+			printf("\n1st pass (random)");
 			print_proc_time(start_time);
 			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
 				fprintf(stderr, "Warning");
@@ -970,12 +972,12 @@ int main(int argc, char **argv) {
 			reset_badblocks(&badblocks);
 			time(&start_time);
 			memset(conf.block, conf.value, (size_t)conf.bs);
-			printf("Wipe pass 2 of 2\n");
+			printf("Wipe pass 2 of 2: overwrite with 0x00\n");
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, 2nd pass");
+			printf("\nDone, 2nd pass (0x00)");
 			break;
 		case 3:
-			printf("Probing for differing bytes in");
+			printf("Verifying all bytes are 0x00 in");
 			print_parameters(&target, &conf);
 			verify_all(&target, &conf, &badblocks, start_time, nthreads);
 			printf("\nDone, verification");
@@ -1018,21 +1020,6 @@ int main(int argc, char **argv) {
 			printf("\nDone, check");
 			break;
 		}
-		case 5:
-			printf("Firmware secure erase / sanitize of");
-			print_parameters(&target, &conf);
-			if ( flash_secure_erase(&target) == 0 ) {
-				printf("Done, firmware secure erase");
-				break;
-			}
-			printf("Falling back to selective page-wise wipe\n");
-			fflush(stdout);
-			reset_pointer(&target);
-			reset_badblocks(&badblocks);
-			time(&start_time);
-			wipe_selective(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
-			break;
 		default:
 			fprintf(stderr, "Error: unimplemented task / option (todo = %d)\n", todo);
 			exit(1);

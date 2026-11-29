@@ -137,18 +137,20 @@ void help(const int r) {
 		"    Physical drive or file\n"
 		"\n"
 		"OPTIONS (optional):\n"
-		"    -a : overwrite all bytes, do not check if already wiped\n"
+		"    -a : overwrite every byte with 0x00 (no firmware erase, no empty-page skip)\n"
 		"    -b BLOCK_SIZE : block size for read and write (default is 4096, n*4096 <= 1048576)\n"
-		"    -c VALUE : write this byte given in hex instead of 0\n"
 		"    -e BYTES : number of bytes to omit at the end of the target (default is 0)\n"
-		"    -f : firmware secure erase / sanitize (SATA or NVMe flash), fallback to selective wipe\n"
 		"    -g BLOCKS : guess if target is clean, BLOCKS is the number of blocks to check\n"
 		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default: 200)\n"
 		"    -o OFFSET : skip OFFSET bytes at the beginning of the target (default: 0)\n"
 		"    -r MAX_RETRIES : maximum retries after read or write error (default: 200)\n"
 		"    -t THREADS : worker threads for wipe/verify (default: 2 x CPU count, max 64)\n"
-		"    -v : verify, do not wipe\n"
-		"    -x : 2-pass wipe (1st pass writes random bytes)\n"
+		"    -v : verify every byte is 0x00, do not wipe\n"
+		"    -x : 2-pass wipe (1st pass random, 2nd pass 0x00)\n"
+		"\n"
+		"Default (no -a/-x/-v/-g):\n"
+		"    Try firmware secure erase / sanitize first; if unavailable,\n"
+		"    selectively overwrite non-empty pages/blocks with 0x00.\n"
 		"\n"
 		"Example:\n"
 		"zd-win.exe \\\\.\\PHYSICALDRIVE2\n"
@@ -279,10 +281,10 @@ void write_error(target_t *target, const config_t *conf, badblocks_t *badblocks,
 	set_pointer(target, bs);	// point to next block
 }
 
-/* Print target, block size, offset, left bytes and value */
+/* Print target, block size, offset, left bytes (fill is always 0x00) */
 void print_parameters(target_t *target, const config_t *conf) {
-	printf(" %s\nBlock size: %lld bytes\nOffset: %lld bytes\nOmit at end: %lld bytes\nByte value: 0x%02x\n",
-		target->path, conf->bs, target->offset, target->omit, conf->value);
+	printf(" %s\nBlock size: %lld bytes\nOffset: %lld bytes\nOmit at end: %lld bytes\nOverwrite byte: 0x00\n",
+		target->path, conf->bs, target->offset, target->omit);
 }
 
 /* Print human readable size */
@@ -877,21 +879,19 @@ int main(int argc, char **argv) {
 	config_t conf;	// options for wipe process
 	conf.bs = 4096; // default block size on normal = selective wipe
 	badblocks_t badblocks;	// to abort after n bad blocks
-	int todo = 0;	// 0 = selective, 1 = all, 2 = 2pass, 3 = verify, 4 = guess, 5 = secure erase
+	int todo = 0;	// 0 = SE then selective, 1 = all 0x00, 2 = 2pass, 3 = verify, 4 = guess
 	int nthreads = default_workers();	// parallel workers for wipe/verify
 	time_t start_time;	// to measure
-	char *barg = NULL, *carg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL, *targ = NULL;
-	while ((opt = getopt(argc, argv, "ab:c:e:fg:m:o:r:t:vx")) != -1)	// command line arguments
+	char *barg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL, *targ = NULL;
+	while ((opt = getopt(argc, argv, "ab:e:g:m:o:r:t:vx")) != -1)	// command line arguments
 		switch (opt) {
 			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
 			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
 			case 'v': if ( todo == 0 ) { todo = 3; conf.bs = 65536; break; }
 			case 'g': if ( todo == 0 ) { todo = 4; conf.bs = 65536; garg = optarg; break; }
-			case 'f': if ( todo == 0 ) { todo = 5; break; }	// keep page-size default for selective fallback
 				fprintf(stderr, "Error: too many arguments\n");
 				exit(1);
 			case 'b': barg = optarg; break;	// get blocksize
-			case 'c': carg = optarg; break;	// get value to write and/or verify
 			case 'e': earg = optarg; break;	// get value for bytes skip at the end of target
 			case 'm': marg = optarg; break;	// get value for max bad blocks
 			case 'o': oarg = optarg; break;	// get value for offset from the beginning of target
@@ -917,17 +917,8 @@ int main(int argc, char **argv) {
 	}
 	conf.bs64 = conf.bs >> 3;	// number of 64 bit blocks = block size / 8
 	conf.block = malloc(conf.bs);
-	conf.value = 0;	//	default is to wipe with zeros
+	conf.value = 0;	/* always overwrite / verify with 0x00 */
 	conf.value64 = 0;
-	if ( carg != NULL ) {
-		unsigned long int cvalue = strtoul(carg, NULL, 16);
-		if ( cvalue > 0xff ) {	// check for 8 bits
-			fprintf(stderr, "Error: value has to be inbetween 0 and 0xff\n");
-			exit(1);
-		}
-		conf.value = (BYTE) cvalue;
-		memset(&conf.value64, conf.value, sizeof(conf.value64));
-	}
 	badblocks.max = uint_arg(marg, 'm');	// tolerated number of errors
 	if ( badblocks.max < 0 ) badblocks.max = 200;	// default
 	badblocks.retry = uint_arg(rarg, 'r');	// max retries for read/write operations
@@ -1042,25 +1033,36 @@ int main(int argc, char **argv) {
 		conf.block = aligned;
 	}
 	switch (todo) {
-		case 0:	// normal/selective wipe
-			printf("Purging blocks/pages of");
+		case 0:	// firmware SE first, then selective overwrite with 0x00
+			printf("Default wipe of");
 			print_parameters(&target, &conf);
+			printf("Step 1/2: trying firmware secure erase / sanitize...\n");
+			fflush(stdout);
+			if ( flash_secure_erase(&target) == 0 ) {
+				printf("Done, firmware secure erase / sanitize\n");
+				break;
+			}
+			printf("Step 2/2: firmware erase unavailable — selective overwrite of non-empty pages with 0x00\n");
+			fflush(stdout);
+			reset_pointer(&target);
+			reset_badblocks(&badblocks);
+			time(&start_time);
 			wipe_selective(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
+			printf("\nDone, selective wipe with 0x00");
 			break;
 		case 1:	// wipe all blocks (-a)
-			printf("Erasing all data of");
+			printf("Full overwrite with 0x00 of");
 			print_parameters(&target, &conf);
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
+			printf("\nDone, full overwrite with 0x00");
 			break;
 		case 2:	// 2-pass wipe (-x)
-			printf("Erasing (2x) all data of");
+			printf("2-pass overwrite of");
 			print_parameters(&target, &conf);
-			printf("Wipe pass 1 of 2\n");
+			printf("Wipe pass 1 of 2: random bytes\n");
 			for (int i=0; i<conf.bs; i++) conf.block[i] = (BYTE)rand();
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\n1st pass");
+			printf("\n1st pass (random)");
 			print_proc_time(start_time);
 			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
 				fprintf(stderr, "Warning");
@@ -1072,12 +1074,12 @@ int main(int argc, char **argv) {
 			reset_badblocks(&badblocks);
 			time(&start_time);
 			memset(conf.block, conf.value, conf.bs);
-			printf("Wipe pass 2 of 2\n");
+			printf("Wipe pass 2 of 2: overwrite with 0x00\n");
 			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, 2nd pass");
+			printf("\nDone, 2nd pass (0x00)");
 			break;
 		case 3:	// verify (-v)
-			printf("Probing for differing bytes in");
+			printf("Verifying all bytes are 0x00 in");
 			print_parameters(&target, &conf);
 			verify_all(&target, &conf, &badblocks, start_time, nthreads);
 			printf("\nDone, verification");
@@ -1112,21 +1114,6 @@ int main(int argc, char **argv) {
 				}
 			}
 			printf("\nDone, check");
-			break;
-		case 5:	// firmware secure erase / sanitize (-f), fallback to selective wipe
-			printf("Firmware secure erase / sanitize of");
-			print_parameters(&target, &conf);
-			if ( flash_secure_erase(&target) == 0 ) {
-				printf("Done, firmware secure erase");
-				break;
-			}
-			printf("Falling back to selective page-wise wipe\n");
-			fflush(stdout);
-			reset_pointer(&target);
-			reset_badblocks(&badblocks);
-			time(&start_time);
-			wipe_selective(&target, &conf, &badblocks, start_time, nthreads);
-			printf("\nDone, wiping");
 			break;
 		default:	// something went very wrong when arriving here
 			fprintf(stderr, "Error: unimplemented task / option (todo = %d)\n", todo);
