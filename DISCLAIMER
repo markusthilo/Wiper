@@ -1,0 +1,113 @@
+DISCLAIMER
+Wiper
+Copyright (c) 2026 Markus Thilo
+MIT License (see LICENSE)
+
+This text is meant to be enforceable to the extent allowed in the
+United States and in the European Union (and, where it still applies,
+the United Kingdom). Mandatory local law prevails if it conflicts
+with this text. This is not legal advice.
+
+1. Acceptance
+
+By downloading, installing, copying, running, or otherwise using this
+software, you accept this disclaimer and the MIT License. If you do
+not accept them, do not use the software.
+
+2. Status
+
+This software is offered as a Stable release. "Stable" describes
+development status only. It is not a warranty, certification,
+accreditation, or guarantee of accuracy, completeness, fitness,
+reliability, or fitness for any forensic, legal, or compliance purpose.
+
+3. Dangerous tool — irreversible data erasure
+
+Wiper, zd, and zd-win are designed to erase data on entire physical
+drives (and optionally files) by firmware secure erase / sanitize
+and/or overwriting with 0x00. There is no undo. Once a wipe has
+started or completed, recovery of prior contents must be treated as
+impossible for practical purposes.
+
+Do not run these tools against the wrong device. Selecting the system
+disk or any media that still holds data you need will destroy that
+data permanently. Double-check the target path (for example
+/dev/sdX, /dev/nvmeXnY, or \\.\PHYSICALDRIVEn) before confirming.
+
+4. No warranty (United States)
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY
+OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+TITLE, NON-INFRINGEMENT, QUIET ENJOYMENT, AND ANY WARRANTY ARISING
+FROM COURSE OF DEALING OR USAGE OF TRADE. You use the software at
+your own risk.
+
+5. Limitation of liability (United States)
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE AUTHOR AND
+COPYRIGHT HOLDERS SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL,
+SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR LOSS
+OF DATA, LOSS OF PROFITS, LOSS OF BUSINESS, LOSS OF GOODWILL,
+BUSINESS INTERRUPTION, COST OF SUBSTITUTE GOODS OR SERVICES, OR
+CLAIMS BY THIRD PARTIES, WHETHER IN CONTRACT, TORT (INCLUDING
+NEGLIGENCE), STRICT LIABILITY, OR OTHERWISE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGES.
+
+THE TOTAL LIABILITY OF THE AUTHOR AND COPYRIGHT HOLDERS FOR ALL
+CLAIMS ARISING OUT OF OR RELATING TO THE SOFTWARE SHALL NOT EXCEED
+THE AMOUNT YOU PAID FOR THE SOFTWARE. If you paid nothing, that
+amount is zero.
+
+6. European Union and United Kingdom
+
+Nothing in this disclaimer excludes or limits liability that cannot
+be excluded or limited under mandatory law, including:
+
+  - liability for intent or gross negligence;
+  - liability for death or personal injury caused by negligence;
+  - liability under applicable product-liability law, including
+    Council Directive 85/374/EEC and Regulation (EU) 2024/2853
+    where they apply;
+  - rights of consumers that cannot be waived.
+
+Where liability may lawfully be limited, it is limited to foreseeable
+damages typical for software of this kind, except in cases of intent
+or gross negligence.
+
+7. Lawful use and personal data
+
+You may use this software only as permitted by law. You are solely
+responsible for having authority to access, wipe, overwrite, partition,
+or format any device, file, or data, and for compliance with criminal,
+civil, employment, privacy, and data-protection law. That includes,
+without limitation, unauthorized-access offences in the United States
+and equivalent offences in EU, EEA, and UK law, and Regulation (EU)
+2016/679 (GDPR) where personal data are processed.
+
+If you wipe media that contain personal data, you (not the author)
+are responsible for that processing. The author does not receive or
+process the contents of your drives.
+
+8. Data loss
+
+Wiping, verification, partitioning, and formatting destroy or alter
+data. Work only on authorized media that you intend to erase. The
+author is not responsible for any loss of data.
+
+9. No professional relationship
+
+Use of this software does not create an attorney-client, expert, or
+other professional relationship with the author.
+
+10. License, severability, and prevailing law
+
+The MIT License and this disclaimer are the complete terms for the
+software, except for rights you have that cannot be waived. If a
+court finds any part unenforceable, the rest remains in force.
+Mandatory local law prevails over this text where they conflict.
+
+11. Contact
+
+Markus Thilo <markus.thilo@proton.me>
+https://codeberg.org/markusthilo/Wiper

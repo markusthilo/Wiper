@@ -1,0 +1,94 @@
+.TH ZD 1 "1 December 2026" "Wiper 2.0.0" "Wiper"
+.SH NAME
+zd \- wipe or verify a block device or file (Linux)
+.SH SYNOPSIS
+.B zd
+[\fIOPTION\fR]...
+.I TARGET
+.SH DESCRIPTION
+.B zd
+wipes a block device or file by selectively or fully overwriting with
+0x00, optionally runs firmware secure erase / sanitize with
+.BR \-f ,
+or verifies that bytes are 0x00.
+.PP
+This is a
+.B dangerous
+tool.
+It is designed to erase data
+.B without undo .
+Selecting the wrong
+.I TARGET
+destroys that data permanently.
+Root privileges are required for block devices.
+.PP
+Default mode (no
+.BR \-a ,
+.BR \-f ,
+.BR \-x ,
+.BR \-v ,
+or
+.BR \-g )
+selectively overwrites non\-empty pages/blocks with 0x00.
+Firmware secure erase / sanitize is only tried with
+.BR \-f ;
+if it fails,
+.B zd
+exits with an error (no fallback wipe).
+.PP
+On Windows the same job is
+.B zd-win.exe
+(see the Wiper README).
+.SH OPTIONS
+.TP
+.I TARGET
+Block device or file (for example
+.IR /dev/sdb ,
+.IR /dev/nvme0n1 ).
+.TP
+.B \-a
+Overwrite every byte with 0x00 (no firmware erase, no empty\-page skip).
+.TP
+.BI \-b " BLOCK_SIZE"
+I/O size for read and write (default 4096; n*4096, maximum 16 MiB).
+Larger values (65536..1048576) often speed up full HDD/NVMe overwrite.
+SSD selective wipe usually keeps flash page size (4096/8192).
+Prefer
+.B \-f
+when firmware secure erase is available.
+.TP
+.BI \-e " BYTES"
+Bytes to omit at the end of the target (default 0).
+.TP
+.B \-f
+Firmware secure erase / sanitize only (whole disk).
+Error if unavailable; does not fall back to overwrite.
+.TP
+.BI \-g " BLOCKS"
+Guess if the target is clean; check this many blocks.
+.TP
+.BI \-m " MAX_BAD_BLOCKS"
+Abort after this many bad blocks (default 200).
+.TP
+.BI \-o " OFFSET"
+Skip OFFSET bytes at the beginning (default 0).
+.TP
+.BI \-r " MAX_RETRIES"
+Retries after read or write error (default 200).
+.TP
+.B \-v
+Verify every byte is 0x00; do not wipe.
+.TP
+.B \-x
+Two\-pass wipe (random, then 0x00).
+.TP
+.B \-h
+Show help.
+.SH SEE ALSO
+.BR wiper (1),
+.IR /usr/share/wiper/DISCLAIMER ,
+.IR /usr/share/wiper/LICENSE
+.SH AUTHOR
+Markus Thilo
+.SH COPYRIGHT
+MIT License. See LICENSE and DISCLAIMER distributed with Wiper.

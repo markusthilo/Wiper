@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # wiper.sh — Linux TUI for zd (same workflow as the Windows Wiper GUI)
 # Author: Markus Thilo <markus.thilo@gmail.com>
-# License: GPL-3
+# License: MIT
+#
+# WARNING: Dangerous tool. Designed to erase drives permanently. No undo.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-VERSION="1.0.0_Beta_2026-11-29"
+VERSION="1.0.0_Beta_2026-12-01"
 
 # --- defaults (match config.toml / Windows GUI) ---
 ZD="${APP_DIR}/zd"
-LOCAL_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/Wiper"
+LOCAL_PATH="/tmp/wiper"
 LOG_NAME_TMPL="%_wiper_log.txt"
 KEEP_LOG_DAYS=30
 ASSIGN_ATTEMPTS=10
+MOUNT_ROOT="/run/media/wiper"
 
 TASK="sv"
 WIPE_SSD_BS=4096
-WIPE_HDD_BS=65536
+WIPE_HDD_BS=4096
 VERIFY_BS=65536
 W_OFFSET=0
 W_OMIT=0
@@ -36,6 +39,8 @@ OFFSET=""
 OMIT=""
 LOG_FILE=""
 SYSTEM_DISK=""
+OFFSET_SET=""
+OMIT_SET=""
 
 # --- colors (TTY only) ---
 if [[ -t 1 ]]; then
@@ -46,8 +51,9 @@ if [[ -t 1 ]]; then
 	C_GREEN=$'\033[32m'
 	C_YELLOW=$'\033[33m'
 	C_CYAN=$'\033[36m'
+	C_REV=$'\033[7m'
 else
-	C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
+	C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""; C_REV=""
 fi
 
 die() { echo "${C_RED}Error:${C_RESET} $*" >&2; exit 1; }
@@ -72,12 +78,28 @@ find_zd() {
 	die "zd not found. Build it with ./make-bin.sh and place it next to wiper.sh"
 }
 
+banner() {
+	echo "${C_BOLD}\\  \\ V /  /"
+	echo " \\  \\ /  /"
+	echo " W I P E R  Linux TUI v${VERSION}"
+	echo " \\ \\   / /"
+	echo "  \\ \\ / /"
+	echo "   \\ V /${C_RESET}"
+	echo "${C_DIM}zd frontend — selective/full 0x00 wipe; -f for firmware SE only${C_RESET}"
+	echo
+}
+
+restore_tty() {
+	stty sane 2>/dev/null || true
+	printf '\033[?25h' 2>/dev/null || true
+}
+trap restore_tty EXIT
+
 # Disk that holds root filesystem (forbidden)
 detect_system_disk() {
-	local src maj min
+	local src
 	src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
 	[[ -n "$src" ]] || { SYSTEM_DISK=""; return; }
-	# Resolve to whole disk (e.g. /dev/nvme0n1p2 -> nvme0n1, /dev/sda1 -> sda)
 	if command -v lsblk >/dev/null 2>&1; then
 		SYSTEM_DISK="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1)"
 		if [[ -z "$SYSTEM_DISK" ]]; then
@@ -99,7 +121,7 @@ list_drives() {
 
 	while IFS= read -r name; do
 		[[ -n "$name" ]] || continue
-		[[ "$name" == loop* || "$name" == ram* || "$name" == fd* || "$name" == sr* ]] && continue
+		[[ "$name" == loop* || "$name" == zram* || "$name" == ram* || "$name" == fd* || "$name" == sr* ]] && continue
 		path="/dev/$name"
 		[[ -b "$path" ]] || continue
 		type="$(lsblk -dn -o TYPE "$path" 2>/dev/null | head -n1 | tr -d ' ')"
@@ -132,7 +154,7 @@ list_drives() {
 			info+="  HDD"
 		fi
 		if [[ "$forbidden" -eq 1 ]]; then
-			info+="  ${C_RED}[system — not selectable]${C_RESET}"
+			info+="  [system — not selectable]"
 		fi
 
 		DRIVE_NAME+=("$name")
@@ -142,58 +164,176 @@ list_drives() {
 	done < <(lsblk -dn -o NAME 2>/dev/null)
 }
 
-show_drives() {
-	local i
-	echo
-	echo "${C_BOLD}Physical drives${C_RESET}"
-	echo "${C_DIM}────────────────────────────────────────────────────────────${C_RESET}"
-	if [[ ${#DRIVE_PATH[@]} -eq 0 ]]; then
-		warn "No disks found via lsblk."
-		return
+# Always talk to the real terminal (sudo/pipes/leftover stdin).
+TTY="${TTY:-/dev/tty}"
+
+flush_tty() {
+	local _c
+	# Drop any pending keystrokes (e.g. leftover LF after CR from Enter)
+	while IFS= read -r -s -n 1 -t 0 _c <"$TTY" 2>/dev/null; do :; done || true
+}
+
+# Sets KEY: UP DOWN ENTER QUIT or a single char. Reads from $TTY.
+read_key() {
+	local k1="" k2="" k3=""
+	KEY=""
+	IFS= read -r -s -n 1 k1 <"$TTY" || return 1
+	if [[ "$k1" == $'\x1b' ]]; then
+		IFS= read -r -s -n 1 -t 0.1 k2 <"$TTY" || true
+		IFS= read -r -s -n 1 -t 0.1 k3 <"$TTY" || true
+		if [[ "$k2" == '[' || "$k2" == 'O' ]]; then
+			case "$k3" in
+				A) KEY=UP ;;
+				B) KEY=DOWN ;;
+				*) KEY=OTHER ;;
+			esac
+		else
+			KEY=QUIT	# bare Esc
+		fi
+	elif [[ "$k1" == $'\n' || "$k1" == $'\r' || -z "$k1" ]]; then
+		KEY=ENTER
+	elif [[ "$k1" == 'q' || "$k1" == 'Q' ]]; then
+		KEY=QUIT
+	elif [[ "$k1" == 'k' || "$k1" == 'K' ]]; then
+		KEY=UP
+	elif [[ "$k1" == 'j' || "$k1" == 'J' ]]; then
+		KEY=DOWN
+	else
+		KEY="$k1"
 	fi
-	for i in "${!DRIVE_PATH[@]}"; do
-		printf "  %2d) %-14s %b\n" "$((i + 1))" "${DRIVE_PATH[$i]}" "${DRIVE_INFO[$i]}"
-		# Show children briefly
-		lsblk -n -o NAME,SIZE,FSTYPE,MOUNTPOINT "${DRIVE_PATH[$i]}" 2>/dev/null \
-			| tail -n +2 | sed 's/^/       /' || true
-	done
-	echo
+	return 0
 }
 
 prompt() {
-	# prompt "Label" "default" -> sets REPLY
+	# prompt "Label" "default" -> sets REPLY (from $TTY)
 	local label="$1" def="${2-}"
+	printf '\033[?25h' >"$TTY" 2>/dev/null || true
+	flush_tty
 	if [[ -n "$def" ]]; then
-		read -r -p "${label} [${def}]: " REPLY || true
+		read -r -p "${label} [${def}]: " REPLY <"$TTY" || true
 		REPLY="${REPLY:-$def}"
 	else
-		read -r -p "${label}: " REPLY || true
+		read -r -p "${label}: " REPLY <"$TTY" || true
 	fi
+	flush_tty
 }
 
-choose_from_list() {
-	# choose_from_list "Title" default_key key:desc ...
+# Find next selectable index; MENU_SKIP[i]=1 means skip. Uses globals n + MENU_SKIP.
+menu_step() {
+	local start="$1" dir="$2" j="$1"
+	while true; do
+		if [[ -z "${MENU_SKIP[$j]:-}" || "${MENU_SKIP[$j]}" == "0" ]]; then
+			printf '%s' "$j"
+			return 0
+		fi
+		if [[ "$dir" == up ]]; then
+			if (( j <= 0 )); then printf '%s' "$start"; return 0; fi
+			j=$((j - 1))
+		else
+			if (( j >= n - 1 )); then printf '%s' "$start"; return 0; fi
+			j=$((j + 1))
+		fi
+		if (( j == start )); then printf '%s' "$start"; return 0; fi
+	done
+}
+
+# Arrow-key list picker.
+# Usage: menu_pick "Title" default_index "line0" "line1" ...
+# Optional: MENU_SKIP[i]=1 marks non-selectable rows (shown dim).
+# Optional: MENU_FOOTER_CMD — command name to run after list (e.g. drive preview).
+# Sets MENU_IDX on success. q/Esc aborts (exit 0).
+menu_pick() {
+	local title="$1" cur="$2"
+	shift 2
+	local items=("$@")
+	local i msg=""
+	n=${#items[@]}
+	[[ $n -gt 0 ]] || die "Nothing to select."
+	if (( cur < 0 )); then cur=0; fi
+	if (( cur >= n )); then cur=$((n - 1)); fi
+	cur="$(menu_step "$cur" down)"
+
+	flush_tty
+	printf '\033[?25l' >"$TTY" 2>/dev/null || true
+	while true; do
+		clear 2>/dev/null || true
+		banner
+		echo "${C_BOLD}${title}${C_RESET}"
+		echo "${C_DIM}────────────────────────────────────────────────────────────${C_RESET}"
+		for i in "${!items[@]}"; do
+			if [[ -n "${MENU_SKIP[$i]:-}" && "${MENU_SKIP[$i]}" == "1" ]]; then
+				if (( i == cur )); then
+					printf "  ${C_REV}${C_DIM}> %s${C_RESET}\n" "${items[$i]}"
+				else
+					printf "  ${C_DIM}  %s${C_RESET}\n" "${items[$i]}"
+				fi
+			elif (( i == cur )); then
+				printf "  ${C_REV}${C_BOLD}> %s${C_RESET}\n" "${items[$i]}"
+			else
+				printf "    %s\n" "${items[$i]}"
+			fi
+		done
+		if [[ -n "${MENU_FOOTER_CMD:-}" ]]; then
+			echo
+			"$MENU_FOOTER_CMD" "$cur" || true
+		fi
+		echo
+		echo "${C_DIM}↑/↓ or j/k  move    Enter  select    q  quit${C_RESET}"
+		if [[ -n "$msg" ]]; then
+			echo "${C_YELLOW}$msg${C_RESET}"
+			msg=""
+		fi
+
+		if ! read_key; then
+			die "Lost terminal input."
+		fi
+		case "$KEY" in
+			UP)
+				if (( cur > 0 )); then cur="$(menu_step $((cur - 1)) up)"; fi
+				;;
+			DOWN)
+				if (( cur < n - 1 )); then cur="$(menu_step $((cur + 1)) down)"; fi
+				;;
+			QUIT)
+				restore_tty
+				echo
+				exit 0
+				;;
+			ENTER)
+				if [[ -n "${MENU_SKIP[$cur]:-}" && "${MENU_SKIP[$cur]}" == "1" ]]; then
+					msg="That entry is not selectable."
+					continue
+				fi
+				MENU_IDX=$cur
+				flush_tty
+				printf '\033[?25h' >"$TTY" 2>/dev/null || true
+				return 0
+				;;
+		esac
+	done
+}
+
+# menu_pick_keys "Title" default_key "key:description" ...
+# Sets REPLY to the chosen key.
+menu_pick_keys() {
 	local title="$1" def="$2"
 	shift 2
-	local items=("$@") k d
-	echo
-	echo "${C_BOLD}${title}${C_RESET}"
-	for item in "${items[@]}"; do
-		k="${item%%:*}"
-		d="${item#*:}"
-		if [[ "$k" == "$def" ]]; then
-			printf "  ${C_GREEN}%s${C_RESET}) %s ${C_DIM}(default)${C_RESET}\n" "$k" "$d"
-		else
-			printf "  %s) %s\n" "$k" "$d"
-		fi
+	local items=("$@")
+	local keys=() labels=() i def_idx=0
+	MENU_SKIP=()
+	MENU_FOOTER_CMD=""
+	for i in "${!items[@]}"; do
+		keys+=("${items[$i]%%:*}")
+		labels+=("${items[$i]#*:}")
+		if [[ "${keys[$i]}" == "$def" ]]; then def_idx=$i; fi
 	done
-	prompt "Choice" "$def"
+	menu_pick "$title" "$def_idx" "${labels[@]}"
+	REPLY="${keys[$MENU_IDX]}"
 }
 
 apply_task_defaults() {
-	# Set offsets/omit and default wipe BS for the current task family
 	case "${TASK:0:1}" in
-		s)
+		s|f)
 			WIPE_BS="${WIPE_BS:-$WIPE_SSD_BS}"
 			[[ -z "${OFFSET_SET:-}" ]] && OFFSET="$W_OFFSET"
 			[[ -z "${OMIT_SET:-}" ]] && OMIT="$W_OMIT"
@@ -226,57 +366,69 @@ clamp_bs() {
 	local n
 	n="$(align_4096 "$1")"
 	(( n < 4096 )) && n=4096
-	(( n > 1048576 )) && n=1048576
+	(( n > 16777216 )) && n=16777216	# 16 MiB, match zd MAX_BS
 	echo "$n"
 }
 
+drive_preview() {
+	local c="$1"
+	echo "${C_BOLD}Partitions on ${DRIVE_PATH[$c]}${C_RESET}"
+	lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "${DRIVE_PATH[$c]}" 2>/dev/null | sed 's/^/  /' || true
+}
+
 select_target() {
-	local idx
+	local i def=-1 lines=()
+
 	list_drives
-	show_drives
-	while true; do
-		prompt "Select drive number (or q to quit)" ""
-		[[ "$REPLY" == "q" || "$REPLY" == "Q" ]] && exit 0
-		[[ "$REPLY" =~ ^[0-9]+$ ]] || { warn "Enter a number."; continue; }
-		idx=$((REPLY - 1))
-		if (( idx < 0 || idx >= ${#DRIVE_PATH[@]} )); then
-			warn "Out of range."
-			continue
+	[[ ${#DRIVE_PATH[@]} -gt 0 ]] || die "No disks found via lsblk."
+
+	MENU_SKIP=()
+	for i in "${!DRIVE_PATH[@]}"; do
+		lines+=("$(printf '%-14s %s' "${DRIVE_PATH[$i]}" "${DRIVE_INFO[$i]}")")
+		MENU_SKIP[$i]="${DRIVE_FORBIDDEN[$i]}"
+		if [[ "${DRIVE_FORBIDDEN[$i]}" == "0" && "$def" -lt 0 ]]; then
+			def=$i
 		fi
-		if [[ "${DRIVE_FORBIDDEN[$idx]}" -eq 1 ]]; then
-			warn "Cannot wipe the system disk (${DRIVE_PATH[$idx]})."
-			continue
-		fi
-		TARGET="${DRIVE_PATH[$idx]}"
-		ok "Selected: $TARGET  ${DRIVE_INFO[$idx]//$'\033'[\[0-9;]*m/}"
-		return 0
 	done
+	(( def >= 0 )) || die "No selectable (non-system) disks found."
+
+	MENU_FOOTER_CMD=drive_preview
+	menu_pick "Select target drive" "$def" "${lines[@]}"
+	MENU_FOOTER_CMD=""
+	TARGET="${DRIVE_PATH[$MENU_IDX]}"
 }
 
 configure_settings() {
-	choose_from_list "Task" "$TASK" \
-		"s:SSD wipe — firmware SE first, else selective 0x00" \
+	clear 2>/dev/null || true
+	menu_pick_keys "Select task" "$TASK" \
+		"s:SSD wipe — selective 0x00 on non-empty pages" \
 		"sg:SSD wipe + fast check" \
 		"sv:SSD wipe + verify every byte is 0x00" \
+		"f:Firmware SE / sanitize only (-f); error if unavailable" \
+		"fg:Firmware SE (-f) + fast check" \
+		"fv:Firmware SE (-f) + verify every byte is 0x00" \
 		"a:HDD wipe — overwrite every byte with 0x00" \
 		"ag:HDD wipe + fast check" \
 		"av:HDD wipe + verify" \
 		"xv:Paranoid — random + 0x00, then verify" \
 		"g:Fast check only (no wipe)" \
 		"v:Verify only (no wipe)"
-	case "$REPLY" in
-		s|sg|sv|a|ag|av|xv|g|v) TASK="$REPLY" ;;
-		*) warn "Unknown task, keeping $TASK" ;;
-	esac
+	TASK="$REPLY"
 	OFFSET_SET=; OMIT_SET=
 	WIPE_BS=""
 	apply_task_defaults
 
-	if [[ "${TASK:0:1}" =~ [sax] ]]; then
+	clear 2>/dev/null || true
+	banner
+	echo "${C_BOLD}Options${C_RESET}  ${C_DIM}(target $TARGET  task $TASK)${C_RESET}"
+	echo "${C_DIM}────────────────────────────────────────────────────────────${C_RESET}"
+	echo
+
+	if [[ "${TASK:0:1}" =~ [saxf] ]]; then
 		prompt "Wipe block size (n*4096)" "$WIPE_BS"
 		WIPE_BS="$(clamp_bs "$REPLY")"
 	fi
-	if [[ "${TASK:(-1)}" =~ [vg] ]]; then
+	if [[ "$(task_last "$TASK")" =~ [vg] ]]; then
 		prompt "Verify / check block size (n*4096)" "$VERIFY_BS"
 		VERIFY_BS="$(clamp_bs "$REPLY")"
 	fi
@@ -284,7 +436,7 @@ configure_settings() {
 	OFFSET="$(align_4096 "$REPLY")"; OFFSET_SET=1
 	prompt "Omit bytes at end (n*4096)" "$OMIT"
 	OMIT="$(align_4096 "$REPLY")"; OMIT_SET=1
-	if [[ "${TASK:(-1)}" == "g" ]]; then
+	if [[ "$(task_last "$TASK")" == "g" ]]; then
 		prompt "Blocks to check (-g)" "$G_BLOCKS"
 		G_BLOCKS="$REPLY"
 	fi
@@ -293,27 +445,34 @@ configure_settings() {
 	prompt "Max retries (-r)" "$MAX_RETRIES"
 	MAX_RETRIES="$REPLY"
 
-	if [[ "${TASK:0:1}" =~ [sax] ]]; then
-		choose_from_list "Partition table after wipe" "$CREATE" \
+	if [[ "${TASK:0:1}" =~ [saxf] ]]; then
+		menu_pick_keys "Partition table after wipe" "$CREATE" \
 			"gpt:Create GPT partition table" \
 			"mbr:Create MBR partition table" \
 			"none:Do not create partition/table"
-		case "$REPLY" in gpt|mbr|none) CREATE="$REPLY" ;; esac
+		CREATE="$REPLY"
 
 		if [[ "$CREATE" != "none" ]]; then
-			choose_from_list "File system" "$FS" \
+			menu_pick_keys "File system" "$FS" \
 				"exfat:exFAT" \
 				"ntfs:NTFS" \
 				"fat32:FAT32" \
 				"ext4:ext4" \
 				"none:Do not format"
-			case "$REPLY" in exfat|ntfs|fat32|ext4|none) FS="$REPLY" ;; esac
+			FS="$REPLY"
 			if [[ "$FS" != "none" ]]; then
+				clear 2>/dev/null || true
+				banner
+				echo "${C_BOLD}Volume label / log head${C_RESET}"
+				echo "${C_DIM}────────────────────────────────────────────────────────────${C_RESET}"
+				echo
 				prompt "Volume label" "$LABEL"
 				LABEL="$REPLY"
 				prompt "Log head line" "$HEAD_LINE"
 				HEAD_LINE="$REPLY"
 			fi
+		else
+			FS="none"
 		fi
 	else
 		CREATE="none"
@@ -331,14 +490,14 @@ show_summary() {
 	echo "  Verify BS:  $VERIFY_BS"
 	echo "  Offset:     $OFFSET"
 	echo "  Omit:       $OMIT"
-	[[ "${TASK:(-1)}" == "g" ]] && echo "  G-blocks:   $G_BLOCKS"
+	[[ "$(task_last "$TASK")" == "g" ]] && echo "  G-blocks:   $G_BLOCKS"
 	echo "  Max errors: $MAX_ERRORS"
 	echo "  Max retry:  $MAX_RETRIES"
 	echo "  Create:     $CREATE"
 	echo "  FS:         $FS"
 	[[ "$FS" != "none" ]] && echo "  Label:      $LABEL"
 	echo "  zd:         $ZD"
-	echo "  Log:        $LOG_FILE"
+	[[ -n "$LOG_FILE" ]] && echo "  Log:        $LOG_FILE"
 	echo
 }
 
@@ -348,7 +507,6 @@ make_log_path() {
 	stamp="$(date +%Y-%m-%d_%H%M%S)"
 	name="${LOG_NAME_TMPL//%/$stamp}"
 	LOG_FILE="${LOCAL_PATH}/${name}"
-	# prune old logs
 	find "$LOCAL_PATH" -maxdepth 1 -type f -name '*_wiper_log.txt' -mtime +"$KEEP_LOG_DAYS" -delete 2>/dev/null || true
 }
 
@@ -361,15 +519,15 @@ log_line() {
 }
 
 build_zd_cmd() {
-	# build_zd_cmd mode bs  -> fills ZD_CMD array and ZD_CMD_STR
 	local mode="$1" bs="$2"
 	ZD_CMD=("$ZD")
 	case "$mode" in
 		a) ZD_CMD+=(-a) ;;
 		x) ZD_CMD+=(-x) ;;
+		f) ZD_CMD+=(-f) ;;
 		v) ZD_CMD+=(-v) ;;
 		g) ZD_CMD+=(-g "$G_BLOCKS") ;;
-		s) ;; # default: firmware SE then selective
+		s) ;; # selective 0x00 (zd default)
 	esac
 	ZD_CMD+=(-b "$bs")
 	(( OFFSET > 0 )) && ZD_CMD+=(-o "$OFFSET")
@@ -379,113 +537,306 @@ build_zd_cmd() {
 	ZD_CMD_STR="${ZD_CMD[*]}"
 }
 
+# Append zd stdout to the log, omitting CR progress lines ("... n% ... ETA ...")
+zd_log_filter() {
+	# Turn \r progress updates into lines, drop spinner/ETA noise, keep real messages
+	tr '\r' '\n' | grep -Ev '^\.\.\. [0-9]+%,' >>"$LOG_FILE" || true
+}
+
 run_zd() {
-	local mode="$1" bs="$2"
+	local mode="$1" bs="$2" rc
 	build_zd_cmd "$mode" "$bs"
 	log_line "Executing: $ZD_CMD_STR"
 	set +e
-	"${ZD_CMD[@]}" 2>&1 | tee -a "$LOG_FILE"
-	local rc=${PIPESTATUS[0]}
+	# Full stream to stdout (live \r progress); filtered copy to log
+	"${ZD_CMD[@]}" 2>&1 | tee >(zd_log_filter)
+	rc=${PIPESTATUS[0]}
 	set -e
 	return "$rc"
 }
 
-# Create partition table + filesystem (Linux equivalent of diskpart)
-init_volume() {
-	local part="" mkfs_cmd=()
-	log_line "Creating partition table ($CREATE) on $TARGET"
+# Map filesystem → parted type name / GPT flag / MBR id for logging
+part_type_for_fs() {
+	# sets PART_PARTED_FS (arg to mkpart), PART_GPT_FLAG (optional parted set), PART_MBR_ID, PART_TYPE_DESC
+	PART_PARTED_FS=""
+	PART_GPT_FLAG=""
+	PART_MBR_ID=""
+	PART_TYPE_DESC=""
+	case "$FS" in
+		ext4)
+			PART_PARTED_FS="ext4"
+			PART_MBR_ID="0x83"
+			PART_TYPE_DESC="Linux filesystem (GPT type linux / MBR 0x83)"
+			;;
+		ntfs)
+			PART_PARTED_FS="ntfs"
+			PART_GPT_FLAG="msftdata"
+			PART_MBR_ID="0x07"
+			PART_TYPE_DESC="Microsoft basic data / NTFS (GPT msftdata / MBR 0x07)"
+			;;
+		exfat)
+			PART_PARTED_FS="ntfs"	# type code same family; format with mkfs.exfat
+			PART_GPT_FLAG="msftdata"
+			PART_MBR_ID="0x07"
+			PART_TYPE_DESC="Microsoft basic data / exFAT (GPT msftdata / MBR 0x07)"
+			;;
+		fat32)
+			PART_PARTED_FS="fat32"
+			PART_GPT_FLAG="msftdata"
+			PART_MBR_ID="0x0c"
+			PART_TYPE_DESC="FAT32 LBA (GPT msftdata / MBR 0x0c)"
+			;;
+		none|*)
+			PART_PARTED_FS=""
+			PART_MBR_ID="0x83"
+			PART_TYPE_DESC="Unspecified / Linux (MBR 0x83)"
+			;;
+	esac
+}
 
-	# Ensure no mounted children
-	local m
+sanitize_mount_name() {
+	local s="$1"
+	s="${s//\//_}"
+	s="${s// /_}"
+	s="$(printf '%s' "$s" | tr -cd 'A-Za-z0-9._+-')"
+	[[ -n "$s" ]] || s="Volume"
+	printf '%s' "$s"
+}
+
+# Last character of TASK (avoid ${var:(-1)} which some shells misparse)
+task_last() {
+	local t="$1"
+	[[ -n "$t" ]] || { printf ''; return; }
+	printf '%s' "${t: -1}"
+}
+
+# Unmount every filesystem on the target disk (and its partitions) before wipe/format
+unmount_target() {
+	local m sorted=""
+	# Collect mountpoints (lsblk lists the disk + children); deepest paths first
+	while IFS= read -r m; do
+		[[ -n "$m" && "$m" == /* ]] || continue
+		sorted+="$m"$'\n'
+	done < <(lsblk -ln -o MOUNTPOINT "$TARGET" 2>/dev/null | awk 'NF && $0 ~ /^\//')
+
+	if [[ -z "$sorted" ]]; then
+		return 0
+	fi
+
+	log_line "Unmounting volumes on $TARGET before wipe"
 	while IFS= read -r m; do
 		[[ -n "$m" ]] || continue
-		umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
-	done < <(lsblk -ln -o MOUNTPOINT "$TARGET" 2>/dev/null | awk 'NF')
+		if mountpoint -q "$m" 2>/dev/null || findmnt -n "$m" >/dev/null 2>&1; then
+			info "Unmounting $m"
+			if umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null; then
+				log_line "Unmounted $m"
+			else
+				warn "Could not unmount $m"
+				log_line "Warning: could not unmount $m"
+			fi
+		fi
+	done < <(printf '%s' "$sorted" | awk '{ print length, $0 }' | sort -nr | cut -d' ' -f2-)
+}
+
+wait_for_part() {
+	local guess="$1" attempt part
+	for attempt in $(seq 1 "$ASSIGN_ATTEMPTS"); do
+		if [[ -b "$guess" ]]; then
+			printf '%s' "$guess"
+			return 0
+		fi
+		part="$(lsblk -ln -o NAME,TYPE "$TARGET" 2>/dev/null | awk '$2=="part"{print "/dev/"$1; exit}')"
+		if [[ -n "$part" && -b "$part" ]]; then
+			printf '%s' "$part"
+			return 0
+		fi
+		sleep 1
+		partprobe "$TARGET" 2>/dev/null || true
+	done
+	return 1
+}
+
+# Map wizard FS name → mount(8) / blkid type
+mount_fstype() {
+	case "$1" in
+		exfat) printf '%s' "exfat" ;;
+		ntfs)  printf '%s' "ntfs" ;;
+		fat32) printf '%s' "vfat" ;;
+		ext4)  printf '%s' "ext4" ;;
+		*)     printf '%s' "$1" ;;
+	esac
+}
+
+# Load FS driver if needed, settle after mkfs, then mount with explicit -t
+mount_partition() {
+	local part="$1" mnt="$2" want="$3"
+	local mtype detected attempt helper
+
+	mtype="$(mount_fstype "$want")"
+	case "$mtype" in
+		exfat) modprobe exfat 2>/dev/null || true ;;
+		ntfs)  modprobe fuse 2>/dev/null || true; modprobe ntfs3 2>/dev/null || true ;;
+		vfat)  modprobe vfat 2>/dev/null || true ;;
+		ext4)  modprobe ext4 2>/dev/null || true ;;
+	esac
+
+	sync
+	blockdev --flushbufs "$part" 2>/dev/null || true
+	udevadm settle --timeout=10 2>/dev/null || sleep 1
+
+	for attempt in 1 2 3 4 5; do
+		detected="$(blkid -p -o value -s TYPE "$part" 2>/dev/null || true)"
+		[[ -n "$detected" ]] || detected="$mtype"
+
+		if mount -t "$detected" "$part" "$mnt" 2>/dev/null; then
+			return 0
+		fi
+		if [[ "$detected" != "$mtype" ]] && mount -t "$mtype" "$part" "$mnt" 2>/dev/null; then
+			return 0
+		fi
+
+		# Fuse / helper fallbacks (exFAT / NTFS)
+		if [[ "$mtype" == "exfat" ]]; then
+			for helper in mount.exfat-fuse mount.exfat exfat-fuse; do
+				if command -v "$helper" >/dev/null 2>&1; then
+					"$helper" "$part" "$mnt" 2>/dev/null && return 0
+				fi
+			done
+		fi
+		if [[ "$mtype" == "ntfs" ]] && command -v ntfs-3g >/dev/null 2>&1; then
+			ntfs-3g "$part" "$mnt" 2>/dev/null && return 0
+		fi
+
+		sleep 1
+		partprobe "$TARGET" 2>/dev/null || true
+		udevadm settle 2>/dev/null || true
+	done
+
+	# Last resort: let mount(8) autodetect (may still fail without module)
+	mount "$part" "$mnt"
+}
+
+# Create partition table → max-size partition → type id → filesystem → mount under /run/media/wiper
+init_volume() {
+	local part="" mnt="" safe_label="" m guess
+	[[ "$CREATE" == "none" ]] && return 0
+
+	command -v parted >/dev/null 2>&1 || die "parted is required to create a partition table"
+
+	log_line "Creating partition table ($CREATE) on $TARGET"
+	part_type_for_fs
+	log_line "Partition type: $PART_TYPE_DESC (filesystem=$FS)"
+
+	unmount_target
 
 	wipefs -a "$TARGET" >/dev/null 2>&1 || true
 
 	case "$CREATE" in
 		gpt)
-			parted -s "$TARGET" mklabel gpt
-			parted -s "$TARGET" mkpart primary 1MiB 100%
+			parted -s -a optimal "$TARGET" mklabel gpt
+			# Maximum-size partition starting at 1 MiB
+			if [[ -n "$PART_PARTED_FS" ]]; then
+				parted -s -a optimal "$TARGET" mkpart "$LABEL" "$PART_PARTED_FS" 1MiB 100%
+			else
+				parted -s -a optimal "$TARGET" mkpart "$LABEL" 1MiB 100%
+			fi
+			# GPT: ensure Microsoft Basic Data when needed (exFAT/NTFS/FAT)
+			if [[ -n "$PART_GPT_FLAG" ]]; then
+				parted -s "$TARGET" set 1 "$PART_GPT_FLAG" on 2>/dev/null || true
+			fi
+			# Prefer sgdisk type codes when available (more explicit GUID)
+			if command -v sgdisk >/dev/null 2>&1; then
+				case "$FS" in
+					ext4|none) sgdisk -t 1:8300 "$TARGET" >/dev/null ;;
+					ntfs|exfat|fat32) sgdisk -t 1:0700 "$TARGET" >/dev/null ;;
+				esac
+			fi
 			;;
 		mbr)
-			parted -s "$TARGET" mklabel msdos
-			parted -s "$TARGET" mkpart primary 1MiB 100%
+			parted -s -a optimal "$TARGET" mklabel msdos
+			if [[ -n "$PART_PARTED_FS" ]]; then
+				parted -s -a optimal "$TARGET" mkpart primary "$PART_PARTED_FS" 1MiB 100%
+			else
+				parted -s -a optimal "$TARGET" mkpart primary 1MiB 100%
+			fi
+			# Explicit MBR type id
+			if command -v sfdisk >/dev/null 2>&1 && [[ -n "$PART_MBR_ID" ]]; then
+				sfdisk --part-type "$TARGET" 1 "${PART_MBR_ID#0x}" >/dev/null 2>&1 \
+					|| sfdisk --part-type "$TARGET" 1 "$PART_MBR_ID" >/dev/null 2>&1 \
+					|| true
+			fi
 			;;
-		*) return 0 ;;
+		*)
+			return 0
+			;;
 	esac
-	partprobe "$TARGET" 2>/dev/null || true
-	sleep 1
 
-	# Resolve first partition name
+	partprobe "$TARGET" 2>/dev/null || true
+	udevadm settle 2>/dev/null || sleep 1
+
 	if [[ "$TARGET" =~ nvme|mmcblk|loop ]]; then
-		part="${TARGET}p1"
+		guess="${TARGET}p1"
 	else
-		part="${TARGET}1"
+		guess="${TARGET}1"
 	fi
-	# Wait for node
-	local attempt
-	for attempt in $(seq 1 "$ASSIGN_ATTEMPTS"); do
-		[[ -b "$part" ]] && break
-		# Fallback: first child from lsblk
-		part="$(lsblk -ln -o NAME,TYPE "$TARGET" | awk '$2=="part"{print "/dev/"$1; exit}')"
-		[[ -b "$part" ]] && break
-		sleep 1
-	done
-	if [[ ! -b "$part" ]]; then
+	if ! part="$(wait_for_part "$guess")"; then
 		warn "Partition node not found after create."
 		return 1
 	fi
-	log_line "Partition: $part"
+	log_line "Partition: $part (table=$CREATE, type=$PART_TYPE_DESC)"
 
+	if [[ "$FS" != "none" ]]; then
+		log_line "Formatting $part as $FS (label=$LABEL)"
+		case "$FS" in
+			exfat)
+				command -v mkfs.exfat >/dev/null 2>&1 || die "mkfs.exfat not found (install exfatprogs)"
+				mkfs.exfat -n "$LABEL" "$part"
+				;;
+			ntfs)
+				command -v mkfs.ntfs >/dev/null 2>&1 || die "mkfs.ntfs not found (install ntfs-3g)"
+				mkfs.ntfs -f -L "$LABEL" "$part"
+				;;
+			fat32)
+				command -v mkfs.vfat >/dev/null 2>&1 || die "mkfs.vfat not found (install dosfstools)"
+				mkfs.vfat -F 32 -n "${LABEL:0:11}" "$part"
+				;;
+			ext4)
+				mkfs.ext4 -F -L "$LABEL" "$part"
+				;;
+			*)
+				warn "Unknown FS $FS"
+				return 1
+				;;
+		esac
+		# Let the kernel / udev see the new superblock before mount
+		sync
+		blockdev --flushbufs "$part" 2>/dev/null || true
+		udevadm settle --timeout=10 2>/dev/null || sleep 1
+	fi
+
+	# Mount under /run/media/wiper/<label> and copy the log
+	safe_label="$(sanitize_mount_name "$LABEL")"
+	mnt="${MOUNT_ROOT}/${safe_label}"
+	mkdir -p "$mnt"
+	# If something is already mounted here, unmount first
+	if mountpoint -q "$mnt" 2>/dev/null; then
+		umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || true
+	fi
 	if [[ "$FS" == "none" ]]; then
+		log_line "No filesystem requested; skipping mount (log remains at $LOG_FILE)"
+		ASSIGNED_PART="$part"
+		ASSIGNED_MNT=""
 		return 0
 	fi
-
-	log_line "Formatting $part as $FS (label=$LABEL)"
-	case "$FS" in
-		exfat)
-			if command -v mkfs.exfat >/dev/null 2>&1; then
-				mkfs.exfat -n "$LABEL" "$part"
-			else
-				die "mkfs.exfat not found (install exfatprogs)"
-			fi
-			;;
-		ntfs)
-			if command -v mkfs.ntfs >/dev/null 2>&1; then
-				mkfs.ntfs -f -L "$LABEL" "$part"
-			else
-				die "mkfs.ntfs not found (install ntfs-3g)"
-			fi
-			;;
-		fat32)
-			if command -v mkfs.vfat >/dev/null 2>&1; then
-				mkfs.vfat -F 32 -n "${LABEL:0:11}" "$part"
-			else
-				die "mkfs.vfat not found (install dosfstools)"
-			fi
-			;;
-		ext4)
-			mkfs.ext4 -F -L "$LABEL" "$part"
-			;;
-		*)
-			warn "Unknown FS $FS"
-			return 1
-			;;
-	esac
-
-	# Mount and copy log
-	local mnt
-	mnt="$(mktemp -d /tmp/wiper-mnt.XXXXXX)"
-	if mount "$part" "$mnt"; then
-		cp -a "$LOG_FILE" "$mnt/" && ok "Log copied to $part ($(basename "$LOG_FILE"))"
+	if mount_partition "$part" "$mnt" "$FS"; then
+		cp -a "$LOG_FILE" "$mnt/" && ok "Log copied to $mnt/$(basename "$LOG_FILE")"
 		sync
-		umount "$mnt" || umount -l "$mnt" || true
+		log_line "Mounted $part at $mnt (fs=$FS)"
+		ASSIGNED_MNT="$mnt"
 	else
-		warn "Could not mount $part to copy log (log remains at $LOG_FILE)"
+		warn "Could not mount $part at $mnt (log remains at $LOG_FILE)"
+		ASSIGNED_MNT=""
 	fi
-	rmdir "$mnt" 2>/dev/null || true
 	ASSIGNED_PART="$part"
 	return 0
 }
@@ -497,9 +848,10 @@ run_job() {
 		echo "$HEAD_LINE"
 		echo
 		echo "Used software: Wiper Linux TUI v${VERSION}"
-		echo "The tool cleans entire physical drives by overwriting data."
+		echo "WARNING: This tool erases data permanently"
 		echo "Author: Markus Thilo"
-		echo "License: GPL-3"
+		echo "License: MIT"
+		echo "See DISCLAIMER distributed with Wiper."
 		echo
 	} >"$LOG_FILE"
 
@@ -507,10 +859,13 @@ run_job() {
 	lsblk "$TARGET" 2>/dev/null | tee -a "$LOG_FILE" || true
 	echo | tee -a "$LOG_FILE"
 
-	first="${TASK:0:1}"
-	last="${TASK:(-1)}"
+	# Ensure no partition of the target is still mounted when wiping starts
+	unmount_target
 
-	if [[ "$first" =~ [sax] ]]; then
+	first="${TASK:0:1}"
+	last="$(task_last "$TASK")"
+
+	if [[ "$first" =~ [saxf] ]]; then
 		if [[ "$last" =~ [vg] ]]; then
 			log_line "A verification pass is pending and will take additional time"
 		fi
@@ -551,8 +906,9 @@ run_job() {
 	log_line "Running partition/format (parted/mkfs)"
 	if init_volume; then
 		log_line "Process has finished"
-		ok "Finished. Log: $LOG_FILE"
+		ok "Finished. Working log: $LOG_FILE"
 		[[ -n "${ASSIGNED_PART:-}" ]] && ok "Volume: $ASSIGNED_PART"
+		[[ -n "${ASSIGNED_MNT:-}" ]] && ok "Mounted: $ASSIGNED_MNT"
 	else
 		rc=1
 		log_line "Process was aborted (partition/format failed)"
@@ -566,67 +922,49 @@ confirm_wipe() {
 		return 0
 	fi
 	echo
-	warn "If you continue, all data on"
-	echo
-	echo "  ${C_BOLD}${C_RED}${TARGET}${C_RESET}"
-	echo
-	warn "will be erased."
-	prompt "Type YES to continue" ""
+	warn "DANGER: This tool erases data permanently. There is no undo."
+	echo "If you continue, all data on ${C_BOLD}${C_RED}${TARGET}${C_RESET} will be erased."
+	prompt "Type YES to continue (capital letters!)" ""
 	[[ "$REPLY" == "YES" ]] || die "Aborted by user."
 }
 
-main_menu() {
-	while true; do
-		clear 2>/dev/null || true
-		echo "${C_BOLD}\\  \\ V /  /"
-		echo " \\  \\ /  /"
-		echo " W I P E R  Linux TUI v${VERSION}$"
-		echo " \\ \\   / /"
-		echo "  \\ \\ / /"
-		echo "   \\ V /${C_RESET}"
-		echo "${C_DIM}zd frontend — firmware SE / selective or full 0x00 wipe${C_RESET}"
-		echo
-		echo "  1) Select drive (lsblk)"
-		echo "  2) Configure task / options"
-		echo "  3) Show summary"
-		echo "  4) Start"
-		echo "  q) Quit"
-		echo
-		[[ -n "$TARGET" ]] && echo "  Current target: ${C_BOLD}$TARGET${C_RESET}  task=$TASK"
-		echo
-		prompt "Menu" "1"
-		case "$REPLY" in
-			1) select_target; read -r -p "Press Enter..." _ || true ;;
-			2) configure_settings; read -r -p "Press Enter..." _ || true ;;
-			3)
-				[[ -n "$TARGET" ]] || { warn "No target selected."; read -r -p "Press Enter..." _ || true; continue; }
-				show_summary
-				read -r -p "Press Enter..." _ || true
-				;;
-			4)
-				[[ -n "$TARGET" ]] || { warn "No target selected."; read -r -p "Press Enter..." _ || true; continue; }
-				show_summary
-				confirm_wipe
-				run_job
-				read -r -p "Press Enter..." _ || true
-				;;
-			q|Q) exit 0 ;;
-			*) warn "Unknown choice" ; sleep 1 ;;
-		esac
-	done
+# Linear wizard: drive → task → options → summary → confirm → wipe/verify
+run_wizard() {
+	if [[ -z "$TARGET" ]]; then
+		select_target
+	else
+		[[ -b "$TARGET" ]] || die "Not a block device: $TARGET"
+	fi
+	flush_tty
+	ok "Selected: $TARGET"
+
+	# Step 2+: task, numeric options, partition/FS (arrow lists + prompts)
+	configure_settings
+	flush_tty
+
+	clear 2>/dev/null || true
+	banner
+	show_summary
+	confirm_wipe
+	flush_tty
+	run_job
 }
 
 usage() {
 	cat <<EOF
 Usage: sudo $0 [OPTIONS]
 
-Linux TUI for zd with the same workflow as the Windows Wiper GUI:
-  list disks (lsblk), choose task, wipe/verify, optional GPT/MBR + filesystem, write log.
+Linux TUI for zd with the same workflow as the Windows Wiper GUI.
+Interactive mode is a step-by-step wizard (arrow keys to select):
+  drives (lsblk) → task → options → partition/FS → confirm → wipe.
+
+WARNING: This is obviously a dangerous tool as it purposes is to erase data permanently.
+         Read DISCLAIMER before use.
 
 Options:
   -h, --help     Show this help
-  -t TASK        Task: s|sg|sv|a|ag|av|xv|g|v  (default: $TASK)
-  -d DEVICE      Target device (e.g. /dev/sdb) — skips drive menu
+  -t TASK        Task: s|sg|sv|f|fg|fv|a|ag|av|xv|g|v  (default: $TASK)
+  -d DEVICE      Target device (e.g. /dev/sdb) — skips drive step
   --non-interactive  Run with defaults after -d (still asks YES unless --yes)
   --yes          Do not ask for YES confirmation (dangerous)
 
@@ -668,8 +1006,9 @@ if [[ "$NONINT" -eq 1 ]]; then
 	exit $?
 fi
 
-if [[ -n "$TARGET" ]]; then
-	[[ -b "$TARGET" ]] || die "Not a block device: $TARGET"
+if [[ ! -t 0 || ! -t 1 ]]; then
+	die "Interactive mode needs a TTY (or use -d DEVICE --non-interactive)."
 fi
 
-main_menu
+run_wizard
+exit $?

@@ -1,0 +1,94 @@
+.TH WIPER 1 "1 December 2026" "Wiper 2.0.0" "Wiper"
+.SH NAME
+wiper \- Linux TUI front\-end for zd (secure drive wipe)
+.SH SYNOPSIS
+.B wiper
+[\fIOPTION\fR]...
+.SH DESCRIPTION
+.B wiper
+is a text UI for
+.BR zd (1)
+with the same workflow as the Windows Wiper GUI.
+Interactive mode is a linear wizard (arrow keys / j/k, Enter to select):
+list disks with
+.BR lsblk (8),
+choose a wipe/verify task, set options, optionally create a partition
+table and filesystem, confirm, then wipe and write a log.
+.PP
+This is a
+.B dangerous
+tool.
+It is designed to erase entire physical drives
+.B without undo .
+The system disk is marked and not selectable, but you must still
+confirm the target carefully.
+Root privileges are required.
+.PP
+Read
+.I /usr/share/wiper/DISCLAIMER
+before use.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.TP
+.BI \-t " TASK"
+Task:
+.BR s ,
+.BR sg ,
+.BR sv ,
+.BR f ,
+.BR fg ,
+.BR fv ,
+.BR a ,
+.BR ag ,
+.BR av ,
+.BR xv ,
+.BR g ,
+or
+.B v
+(default
+.BR sv ).
+Firmware SE tasks
+.RB ( f / fg / fv )
+pass
+.B \-f
+to
+.B zd
+and fail if secure erase is unavailable.
+.TP
+.BI \-d " DEVICE"
+Target device (for example
+.IR /dev/sdb );
+skips the drive menu.
+.TP
+.B \-\-non\-interactive
+Run with defaults after
+.B \-d
+(still asks YES unless
+.BR \-\-yes ).
+.TP
+.B \-\-yes
+Do not ask for YES confirmation (dangerous).
+.SH FILES
+.TP
+.I /tmp/wiper/
+Working directory for wipe logs
+.RI ( *_wiper_log.txt ).
+After a successful partition/format, the log is also copied onto the new
+volume mounted under
+.IR /run/media/wiper/ .
+.TP
+.I /usr/share/wiper/DISCLAIMER
+Full legal disclaimer.
+.TP
+.I /usr/share/wiper/LICENSE
+MIT License.
+.SH SEE ALSO
+.BR zd (1),
+.BR lsblk (8),
+.BR parted (8)
+.SH AUTHOR
+Markus Thilo
+.SH COPYRIGHT
+MIT License. See LICENSE and DISCLAIMER distributed with Wiper.

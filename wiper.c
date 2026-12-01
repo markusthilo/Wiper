@@ -1,6 +1,6 @@
 /* wiper.c — Windows GUI for Wiper (MinGW-w64)
  * Author: Markus Thilo <markus.thilo@gmail.com>
- * License: GPL-3
+ * License: MIT
  *
  * GUI layout/look formerly in gui.json is hardcoded below.
  * Runtime config: config.toml ; labels: labels_*.toml
@@ -31,7 +31,7 @@
 #define _strdup strdup
 #endif
 
-const char *VERSION = "1.0.0_Beta_2026-11-29";
+const char *VERSION = "1.0.0_Beta_2026-12-01";
 
 /* ---- Hardcoded GUI defs (formerly gui.json) ---- */
 typedef struct GuiDefs {
@@ -330,7 +330,7 @@ static int load_config(void) {
 	g_cfg.keep_log = (int)toml_int_def(tab, "keep_log", 30);
 	g_cfg.refresh_ms = (int)toml_int_def(tab, "refresh_ms", 2000);
 	g_cfg.default_wipe_ssd_bs = (int)toml_int_def(tab, "default_wipe_ssd_bs", 4096);
-	g_cfg.default_wipe_hdd_bs = (int)toml_int_def(tab, "default_wipe_hdd_bs", 65536);
+	g_cfg.default_wipe_hdd_bs = (int)toml_int_def(tab, "default_wipe_hdd_bs", 4096);
 	g_cfg.default_verify_bs = (int)toml_int_def(tab, "default_verify_bs", 65536);
 	g_cfg.default_w_offset = toml_int_def(tab, "default_w_offset", 0);
 	g_cfg.default_w_omit = toml_int_def(tab, "default_w_omit", 0);
@@ -867,7 +867,7 @@ static void sync_fields(HWND hwnd) {
 		IDC_G_BLOCKS, IDC_MAX_ERRORS, IDC_MAX_RETRIES, IDC_LABEL, IDC_HEADLINE
 	};
 	int i;
-	int wipe_bs = (g_set.task[0] == 's') ? g_set.wipe_ssd_bs : g_set.wipe_hdd_bs;
+	int wipe_bs = (g_set.task[0] == 's' || g_set.task[0] == 'f') ? g_set.wipe_ssd_bs : g_set.wipe_hdd_bs;
 	set_edit_int(hwnd, IDC_WIPE_BS, wipe_bs);
 	set_edit_int(hwnd, IDC_VERIFY_BS, g_set.verify_bs);
 	if (strcmp(g_set.task, "v") == 0 || strcmp(g_set.task, "g") == 0) {
@@ -904,9 +904,9 @@ static void read_fields(HWND hwnd) {
 	{
 		int bs = (int)get_edit_ll(hwnd, IDC_WIPE_BS);
 		if (bs < 4096) bs = 4096;
-		if (bs > 1048576) bs = 1048576;
+		if (bs > 16777216) bs = 16777216;	/* 16 MiB, match zd MAX_BS */
 		bs = (bs / 4096) * 4096;
-		if (g_set.task[0] == 's') g_set.wipe_ssd_bs = bs; else g_set.wipe_hdd_bs = bs;
+		if (g_set.task[0] == 's' || g_set.task[0] == 'f') g_set.wipe_ssd_bs = bs; else g_set.wipe_hdd_bs = bs;
 		g_set.wipe_bs = bs;
 	}
 	g_set.verify_bs = (int)get_edit_ll(hwnd, IDC_VERIFY_BS);
@@ -1112,12 +1112,13 @@ static void build_zd_cmd(wchar_t *cmd, int n, char mode, const WorkerArg *wa, in
 	_snwprintf(cmd, n, L"\"%s\"", g_cfg.zd_path);
 	if (mode == 'a') wcscat(cmd, L" -a");
 	else if (mode == 'x') wcscat(cmd, L" -x");
+	else if (mode == 'f') wcscat(cmd, L" -f");
 	else if (mode == 'v') wcscat(cmd, L" -v");
 	else if (mode == 'g') {
 		_snwprintf(opt, 128, L" -g %d", g_blocks);
 		wcscat(cmd, opt);
-	} 	/* 's' = default: firmware SE first, then selective 0x00 (no mode flag) */
-	if (mode == 's' || mode == 'a' || mode == 'x' || mode == 'v' || mode == 'g') {
+	} 	/* 's' = selective 0x00 (default zd mode, no mode flag) */
+	if (mode == 's' || mode == 'a' || mode == 'x' || mode == 'f' || mode == 'v' || mode == 'g') {
 		_snwprintf(opt, 128, L" -b %d", bs);
 		wcscat(cmd, opt);
 	}
@@ -1398,7 +1399,7 @@ static void start_wipe(HWND hwnd) {
 	copy_str(wa->label, sizeof(wa->label), g_set.label);
 	copy_str(wa->head_line, sizeof(wa->head_line), g_set.head_line);
 	wa->wipe_bs = g_set.wipe_bs ? g_set.wipe_bs :
-		(g_set.task[0] == 's' ? g_set.wipe_ssd_bs : g_set.wipe_hdd_bs);
+		((g_set.task[0] == 's' || g_set.task[0] == 'f') ? g_set.wipe_ssd_bs : g_set.wipe_hdd_bs);
 	wa->verify_bs = g_set.verify_bs;
 	wa->g_blocks = g_set.g_blocks;
 	wa->max_errors = g_set.max_errors;

@@ -2,10 +2,10 @@
 /* Written for Windows + MinGW-W64 */
 /* Author: Markus Thilo */
 /* E-mail: markus.thilo@gmail.com */
-/* License: GPL-3 */
+/* License: MIT */
 
 /* Version */
-const char *VERSION = "2.0.0_2026-11-28";
+const char *VERSION = "1.0.0_Beta_2026-12-01";
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -17,10 +17,10 @@ const char *VERSION = "2.0.0_2026-11-28";
 #include <winioctl.h>
 #include <ntddscsi.h>
 
-#define MAX_WORKERS 64
-#define WORK_WIPE_ALL   0
-#define WORK_SELECTIVE  1
-#define WORK_VERIFY     2
+#define MIN_BS           4096
+#define MAX_BS           (16 * 1024 * 1024)	/* 16 MiB */
+#define IO_BATCH_TARGET  (1 * 1024 * 1024)	/* aim ~1 MiB per WriteFile */
+#define IO_BATCH_MAX_BLKS 64
 
 /* MinGW may lack STORAGE_REINITIALIZE_MEDIA / sanitize enums */
 #ifndef StorageSanitizeMethodDefault
@@ -92,26 +92,6 @@ typedef struct badblocks_t {
 	int retry;	// how many read/write retries before handled as bad
 } badblocks_t;
 
-/* Shared state for parallel workers */
-typedef struct shared_work_t {
-	target_t *target;
-	const config_t *conf;
-	badblocks_t *badblocks;
-	CRITICAL_SECTION lock;
-	volatile LONG abort;
-	volatile LONGLONG done_blocks;
-	int mode;	// WORK_WIPE_ALL / WORK_SELECTIVE / WORK_VERIFY
-	int writable;
-	int nthreads;
-} shared_work_t;
-
-/* Per-thread work range */
-typedef struct worker_arg_t {
-	shared_work_t *shared;
-	LONGLONG start_block;
-	LONGLONG end_block;
-} worker_arg_t;
-
 /* Print help text */
 void help(const int r) {
 	printf(
@@ -138,29 +118,33 @@ void help(const int r) {
 		"\n"
 		"OPTIONS (optional):\n"
 		"    -a : overwrite every byte with 0x00 (no firmware erase, no empty-page skip)\n"
-		"    -b BLOCK_SIZE : block size for read and write (default is 4096, n*4096 <= 1048576)\n"
+		"    -b BLOCK_SIZE : I/O size (default 4096; n*4096, max 16MiB).\n"
+		"         Speed tips: HDD/NVMe full wipe often faster with -b 65536..1048576;\n"
+		"         SSD selective wipe: keep page size (4096/8192). Prefer -f when supported.\n"
 		"    -e BYTES : number of bytes to omit at the end of the target (default is 0)\n"
+		"    -f : firmware secure erase / sanitize only (error if unavailable; whole disk)\n"
 		"    -g BLOCKS : guess if target is clean, BLOCKS is the number of blocks to check\n"
 		"    -m MAX_BAD_BLOCKS : abort after bad blocks (default: 200)\n"
 		"    -o OFFSET : skip OFFSET bytes at the beginning of the target (default: 0)\n"
 		"    -r MAX_RETRIES : maximum retries after read or write error (default: 200)\n"
-		"    -t THREADS : worker threads for wipe/verify (default: 2 x CPU count, max 64)\n"
 		"    -v : verify every byte is 0x00, do not wipe\n"
 		"    -x : 2-pass wipe (1st pass random, 2nd pass 0x00)\n"
 		"\n"
-		"Default (no -a/-x/-v/-g):\n"
-		"    Try firmware secure erase / sanitize first; if unavailable,\n"
-		"    selectively overwrite non-empty pages/blocks with 0x00.\n"
+		"Default (no -a/-f/-x/-v/-g):\n"
+		"    Selectively overwrite non-empty pages/blocks with 0x00.\n"
+		"    Firmware secure erase / sanitize is only tried with -f.\n"
 		"\n"
 		"Example:\n"
-		"zd-win.exe \\\\.\\PHYSICALDRIVE2\n"
+		"zd-win.exe -a -b 1048576 \\\\.\\PHYSICALDRIVE2\n"
 		"\n"
-		"Disclaimer:\n"
+		"WARNING:\n"
+		"This is a dangerous tool designed to erase data without undo.\n"
+		"Selecting the wrong TARGET destroys that data permanently.\n"
 		"The author is not responsible for any loss of data.\n"
-		"Obviously, this tool is dangerous as it is designed to erase data.\n"
+		"See DISCLAIMER distributed with Wiper.\n"
 		"\n"
 		"Author: Markus Thilo\n"
-		"License: GPL-3\n"
+		"License: MIT\n"
 		"This CLI tool is part of the Wiper project:\n"
 		"https://codeberg.org/markusthilo/Wiper\n"
 		"\n", VERSION
@@ -338,301 +322,147 @@ time_t print_progress(const target_t *target, const time_t start_time) {
 	return time(NULL);
 }
 
-/* Default worker count: 2 x logical CPUs, capped */
-int default_workers(void) {
-	SYSTEM_INFO si;
-	int n;
-	GetSystemInfo(&si);
-	n = (int)si.dwNumberOfProcessors * 2;
-	if ( n < 1 ) n = 1;
-	if ( n > MAX_WORKERS ) n = MAX_WORKERS;
-	return n;
+/* Build a tiled write buffer (pattern repeated) up to IO_BATCH_TARGET. */
+BYTE *make_batch_buf(const config_t *conf, LONGLONG *batch_bytes_out) {
+	LONGLONG nblocks, batch, i;
+	BYTE *buf;
+	nblocks = IO_BATCH_TARGET / conf->bs;
+	if ( nblocks < 1 ) nblocks = 1;
+	if ( nblocks > IO_BATCH_MAX_BLKS ) nblocks = IO_BATCH_MAX_BLKS;
+	batch = nblocks * conf->bs;
+	buf = (BYTE *)_aligned_malloc((size_t)batch, 4096);
+	if ( !buf ) return NULL;
+	for ( i = 0; i < batch; i += conf->bs )
+		memcpy(buf + i, conf->block, (size_t)conf->bs);
+	*batch_bytes_out = batch;
+	return buf;
 }
 
-/* Open another handle on the same target for a worker thread */
-HANDLE open_worker_handle(const target_t *target, int writable) {
-	HANDLE h;
-	if ( writable )
-		h = CreateFile(
-			target->path,
-			FILE_READ_DATA | FILE_WRITE_DATA,
-			FILE_SHARE_READ | FILE_SHARE_WRITE,
-			NULL,
-			OPEN_EXISTING,
-			FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
-			NULL
-		);
-	else
-		h = CreateFile(
-			target->path,
-			FILE_READ_DATA,
-			FILE_SHARE_READ | FILE_SHARE_WRITE,
-			NULL,
-			OPEN_EXISTING,
-			FILE_FLAG_NO_BUFFERING,
-			NULL
-		);
-	return h;
-}
-
-/* Positioned read at absolute file offset */
-int pread_abs(HANDLE h, void *buf, DWORD len, LONGLONG abs_off, DWORD *ret) {
-	OVERLAPPED ov;
-	memset(&ov, 0, sizeof(ov));
-	ov.Offset = (DWORD)(abs_off & 0xFFFFFFFF);
-	ov.OffsetHigh = (DWORD)((abs_off >> 32) & 0xFFFFFFFF);
-	return ReadFile(h, buf, len, ret, &ov) && *ret == len;
-}
-
-/* Positioned write at absolute file offset */
-int pwrite_abs(HANDLE h, const void *buf, DWORD len, LONGLONG abs_off, DWORD *ret) {
-	OVERLAPPED ov;
-	memset(&ov, 0, sizeof(ov));
-	ov.Offset = (DWORD)(abs_off & 0xFFFFFFFF);
-	ov.OffsetHigh = (DWORD)((abs_off >> 32) & 0xFFFFFFFF);
-	return WriteFile(h, buf, len, ret, &ov) && *ret == len;
-}
-
-/* Thread-safe bad-block bump; sets abort if over max */
-void worker_bad(shared_work_t *shared, int kind) {
-	int over = 0;
-	EnterCriticalSection(&shared->lock);
-	if ( kind == 0 ) shared->badblocks->read++;
-	else if ( kind == 1 ) shared->badblocks->write++;
-	else shared->badblocks->diff++;
-	if ( shared->badblocks->read + shared->badblocks->write + shared->badblocks->diff
-		> shared->badblocks->max )
-		over = 1;
-	LeaveCriticalSection(&shared->lock);
-	if ( over ) InterlockedExchange(&shared->abort, 1);
-}
-
-/* Worker thread: process [start_block, end_block) */
-DWORD WINAPI worker_main(LPVOID arg) {
-	worker_arg_t *wa = (worker_arg_t *)arg;
-	shared_work_t *shared = wa->shared;
-	const config_t *conf = shared->conf;
-	target_t *target = shared->target;
-	HANDLE h;
-	BYTE *rbuf;
+/* Wipe target: overwrite every byte with 0x00 (single-threaded, batched I/O) */
+void wipe_all(target_t *target, const config_t *conf, badblocks_t *badblocks,
+	time_t start_time) {
 	DWORD ret;
-	LONGLONG bc;
+	time_t now = print_progress(target, start_time);
+	LONGLONG bc = 0, batch_bytes = 0;
+	BYTE *batch = NULL;
+	reset_pointer(target);
+	batch = make_batch_buf(conf, &batch_bytes);
 
-	h = open_worker_handle(target, shared->writable);
-	if ( h == INVALID_HANDLE_VALUE ) {
-		worker_bad(shared, shared->mode == WORK_VERIFY ? 0 : 1);
-		InterlockedExchange(&shared->abort, 1);
-		return 1;
-	}
-	rbuf = (BYTE *)_aligned_malloc((size_t)conf->bs, 4096);
-	if ( !rbuf ) {
-		CloseHandle(h);
-		worker_bad(shared, 0);
-		InterlockedExchange(&shared->abort, 1);
-		return 1;
-	}
-
-	for ( bc = wa->start_block; bc < wa->end_block; bc++ ) {
-		LONGLONG abs_off;
-		int pass, ok;
-		if ( InterlockedCompareExchange(&shared->abort, 0, 0) ) break;
-		abs_off = target->offset + bc * conf->bs;
-
-		if ( shared->mode == WORK_WIPE_ALL ) {
-			ok = 0;
-			for ( pass = 0; pass < shared->badblocks->retry; pass++ ) {
-				if ( pwrite_abs(h, conf->block, (DWORD)conf->bs, abs_off, &ret) ) {
-					ok = 1;
-					break;
-				}
-			}
-			if ( !ok ) worker_bad(shared, 1);
-		} else if ( shared->mode == WORK_SELECTIVE ) {
-			ok = 0;
-			for ( pass = 0; pass < shared->badblocks->retry; pass++ ) {
-				if ( pread_abs(h, rbuf, (DWORD)conf->bs, abs_off, &ret) ) {
-					ok = 1;
-					break;
-				}
-			}
-			if ( !ok ) {
-				worker_bad(shared, 0);
-			} else if ( check_block((ULONGLONG *)rbuf, conf) == -1 ) {
-				ok = 0;
-				for ( pass = 0; pass < shared->badblocks->retry; pass++ ) {
-					if ( pwrite_abs(h, conf->block, (DWORD)conf->bs, abs_off, &ret) ) {
-						ok = 1;
-						break;
-					}
-				}
-				if ( !ok ) worker_bad(shared, 1);
-			}
-		} else {	/* WORK_VERIFY */
-			ok = 0;
-			for ( pass = 0; pass < shared->badblocks->retry; pass++ ) {
-				if ( pread_abs(h, rbuf, (DWORD)conf->bs, abs_off, &ret) ) {
-					ok = 1;
-					break;
-				}
-			}
-			if ( !ok ) worker_bad(shared, 0);
-			else if ( check_block((ULONGLONG *)rbuf, conf) == -1 ) worker_bad(shared, 2);
+	while ( bc < target->blocks ) {
+		LONGLONG left_blocks = target->blocks - bc;
+		LONGLONG this_bytes = conf->bs;
+		const BYTE *src = conf->block;
+		if ( batch && left_blocks * conf->bs >= conf->bs ) {
+			LONGLONG n = left_blocks;
+			if ( n * conf->bs > batch_bytes ) n = batch_bytes / conf->bs;
+			this_bytes = n * conf->bs;
+			src = batch;
 		}
-		InterlockedIncrement64(&shared->done_blocks);
-	}
-
-	_aligned_free(rbuf);
-	CloseHandle(h);
-	return 0;
-}
-
-/* Print progress from shared done_blocks */
-void print_shared_progress(shared_work_t *shared, time_t start_time) {
-	target_t snap = *shared->target;
-	LONGLONG done = InterlockedCompareExchange64(&shared->done_blocks, 0, 0);
-	snap.ptr = done * shared->conf->bs;
-	if ( snap.ptr > snap.size ) snap.ptr = snap.size;
-	print_progress(&snap, start_time);
-}
-
-/* Run block-range work across nthreads workers; handle leftbytes on this thread */
-void run_parallel(target_t *target, const config_t *conf, badblocks_t *badblocks,
-	time_t start_time, int mode, int nthreads) {
-	shared_work_t shared;
-	HANDLE threads[MAX_WORKERS];
-	worker_arg_t args[MAX_WORKERS];
-	LONGLONG blocks = target->blocks;
-	int i, n, writable;
-	DWORD wait;
-
-	writable = (mode != WORK_VERIFY);
-	if ( nthreads < 1 ) nthreads = 1;
-	if ( nthreads > MAX_WORKERS ) nthreads = MAX_WORKERS;
-	if ( blocks > 0 && blocks < nthreads ) nthreads = (int)blocks;
-	if ( blocks == 0 ) nthreads = 0;
-
-	memset(&shared, 0, sizeof(shared));
-	shared.target = target;
-	shared.conf = conf;
-	shared.badblocks = badblocks;
-	shared.mode = mode;
-	shared.writable = writable;
-	shared.nthreads = nthreads;
-	InitializeCriticalSection(&shared.lock);
-
-	if ( nthreads > 0 )
-		printf("Threads: %d\n", nthreads);
-	fflush(stdout);
-
-	n = 0;
-	if ( blocks > 0 && nthreads > 0 ) {
-		LONGLONG chunk = blocks / nthreads;
-		LONGLONG rem = blocks % nthreads;
-		LONGLONG next = 0;
-		for ( i = 0; i < nthreads; i++ ) {
-			LONGLONG take = chunk + (i < rem ? 1 : 0);
-			args[i].shared = &shared;
-			args[i].start_block = next;
-			args[i].end_block = next + take;
-			next += take;
-			threads[i] = CreateThread(NULL, 0, worker_main, &args[i], 0, NULL);
-			if ( threads[i] == NULL ) {
-				fprintf(stderr, "Error: could not create worker thread %d\n", i);
-				InterlockedExchange(&shared.abort, 1);
-				break;
-			}
-			n++;
-		}
-		while ( n > 0 ) {
-			wait = WaitForMultipleObjects(n, threads, TRUE, 1000);
-			print_shared_progress(&shared, start_time);
-			if ( wait != WAIT_TIMEOUT ) break;
-		}
-		for ( i = 0; i < n; i++ ) {
-			WaitForSingleObject(threads[i], INFINITE);
-			CloseHandle(threads[i]);
-		}
-	}
-
-	/* Remainder bytes after full blocks — single-threaded on main handle */
-	if ( !shared.abort && target->leftbytes > 0 ) {
-		DWORD ret;
-		LONGLONG abs_off = target->offset + target->blocks * conf->bs;
-		if ( mode == WORK_WIPE_ALL ) {
-			int ok = 0, pass;
-			for ( pass = 0; pass < badblocks->retry; pass++ ) {
-				if ( pwrite_abs(target->file, conf->block, target->leftbytes, abs_off, &ret) ) {
-					ok = 1;
-					break;
-				}
-			}
-			if ( !ok ) {
-				badblocks->write++;
-				if ( badblocks->read + badblocks->write + badblocks->diff > badblocks->max )
-					InterlockedExchange(&shared.abort, 1);
+		if ( !WriteFile(target->file, src, (DWORD)this_bytes, &ret, NULL)
+			|| ret != (DWORD)this_bytes ) {
+			LONGLONG end = bc + this_bytes / conf->bs;
+			set_pointer(target, 0);
+			for ( ; bc < end; bc++ ) {
+				if ( !WriteFile(target->file, conf->block, (DWORD)conf->bs, &ret, NULL)
+					|| ret != (DWORD)conf->bs )
+					write_error(target, conf, badblocks, conf->bs);
+				target->ptr += conf->bs;
 			}
 		} else {
-			BYTE *rbuf = malloc(target->leftbytes);
-			int ok = 0, pass;
-			if ( rbuf ) {
-				for ( pass = 0; pass < badblocks->retry; pass++ ) {
-					if ( pread_abs(target->file, rbuf, target->leftbytes, abs_off, &ret) ) {
-						ok = 1;
-						break;
-					}
-				}
-				if ( !ok ) {
-					badblocks->read++;
-				} else if ( check_bytes(rbuf, conf, target->leftbytes) == -1 ) {
-					if ( mode == WORK_SELECTIVE ) {
-						ok = 0;
-						for ( pass = 0; pass < badblocks->retry; pass++ ) {
-							if ( pwrite_abs(target->file, conf->block, target->leftbytes, abs_off, &ret) ) {
-								ok = 1;
-								break;
-							}
-						}
-						if ( !ok ) badblocks->write++;
-					} else
-						badblocks->diff++;
-				}
-				free(rbuf);
-			} else
-				badblocks->read++;
-			if ( badblocks->read + badblocks->write + badblocks->diff > badblocks->max )
-				InterlockedExchange(&shared.abort, 1);
+			bc += this_bytes / conf->bs;
+			target->ptr += this_bytes;
 		}
+		if ( time(NULL) > now )
+			now = print_progress(target, start_time);
 	}
-
-	target->ptr = target->size;
+	if ( target->leftbytes > 0 ) {
+		if ( !WriteFile(target->file, conf->block, (DWORD)target->leftbytes, &ret, NULL)
+			|| ret != (DWORD)target->leftbytes )
+			write_error(target, conf, badblocks, target->leftbytes);
+		target->ptr += target->leftbytes;
+	}
+	FlushFileBuffers(target->file);
+	if ( batch ) _aligned_free(batch);
 	print_progress(target, start_time);
-	DeleteCriticalSection(&shared.lock);
+}
 
-	if ( shared.abort ) {
-		fprintf(stderr, "\nError");
-		bad_blocks_error(badblocks);
-		fprintf(stderr, "aborting\n");
+/* Selective page-wise wipe: only rewrite non-zero pages (single-threaded) */
+void wipe_selective(target_t *target, const config_t *conf, badblocks_t *badblocks,
+	time_t start_time) {
+	BYTE *rbuf;
+	DWORD ret;
+	time_t now = print_progress(target, start_time);
+	LONGLONG bc;
+	rbuf = (BYTE *)_aligned_malloc((size_t)conf->bs, 4096);
+	if ( !rbuf ) {
+		fprintf(stderr, "Error: could not allocate read buffer\n");
 		close_target(target);
 		exit(1);
 	}
+	reset_pointer(target);
+	for ( bc = 0; bc < target->blocks; bc++ ) {
+		if ( !ReadFile(target->file, rbuf, (DWORD)conf->bs, &ret, NULL) || ret != (DWORD)conf->bs )
+			read_error(target, conf, badblocks, conf->bs);
+		else if ( check_block((ULONGLONG *)rbuf, conf) == -1 ) {
+			set_pointer(target, 0);
+			if ( !WriteFile(target->file, conf->block, (DWORD)conf->bs, &ret, NULL)
+				|| ret != (DWORD)conf->bs )
+				write_error(target, conf, badblocks, conf->bs);
+		}
+		target->ptr += conf->bs;
+		if ( time(NULL) > now )
+			now = print_progress(target, start_time);
+	}
+	if ( target->leftbytes > 0 ) {
+		if ( !ReadFile(target->file, rbuf, (DWORD)target->leftbytes, &ret, NULL)
+			|| ret != (DWORD)target->leftbytes )
+			read_error(target, conf, badblocks, target->leftbytes);
+		else if ( check_bytes(rbuf, conf, target->leftbytes) == -1 ) {
+			set_pointer(target, 0);
+			if ( !WriteFile(target->file, conf->block, (DWORD)target->leftbytes, &ret, NULL)
+				|| ret != (DWORD)target->leftbytes )
+				write_error(target, conf, badblocks, target->leftbytes);
+		}
+		target->ptr += target->leftbytes;
+	}
+	FlushFileBuffers(target->file);
+	_aligned_free(rbuf);
+	print_progress(target, start_time);
 }
 
-/* Wipe target, overwrite all (multi-threaded) */
-void wipe_all(target_t *target, const config_t *conf, badblocks_t *badblocks,
-	time_t start_time, int nthreads) {
-	run_parallel(target, conf, badblocks, start_time, WORK_WIPE_ALL, nthreads);
-}
-
-/* Selective page-wise wipe (multi-threaded) */
-void wipe_selective(target_t *target, const config_t *conf, badblocks_t *badblocks,
-	time_t start_time, int nthreads) {
-	run_parallel(target, conf, badblocks, start_time, WORK_SELECTIVE, nthreads);
-}
-
-/* Full verify (multi-threaded) */
+/* Full verify every byte is 0x00 (single-threaded) */
 void verify_all(target_t *target, const config_t *conf, badblocks_t *badblocks,
-	time_t start_time, int nthreads) {
-	run_parallel(target, conf, badblocks, start_time, WORK_VERIFY, nthreads);
+	time_t start_time) {
+	BYTE *rbuf;
+	DWORD ret;
+	time_t now = print_progress(target, start_time);
+	LONGLONG bc;
+	rbuf = (BYTE *)_aligned_malloc((size_t)conf->bs, 4096);
+	if ( !rbuf ) {
+		fprintf(stderr, "Error: could not allocate read buffer\n");
+		close_target(target);
+		exit(1);
+	}
+	reset_pointer(target);
+	for ( bc = 0; bc < target->blocks; bc++ ) {
+		if ( !ReadFile(target->file, rbuf, (DWORD)conf->bs, &ret, NULL) || ret != (DWORD)conf->bs )
+			read_error(target, conf, badblocks, conf->bs);
+		else if ( check_block((ULONGLONG *)rbuf, conf) == -1 )
+			wipe_error(target, badblocks);
+		target->ptr += conf->bs;
+		if ( time(NULL) > now )
+			now = print_progress(target, start_time);
+	}
+	if ( target->leftbytes > 0 ) {
+		if ( !ReadFile(target->file, rbuf, (DWORD)target->leftbytes, &ret, NULL)
+			|| ret != (DWORD)target->leftbytes )
+			read_error(target, conf, badblocks, target->leftbytes);
+		else if ( check_bytes(rbuf, conf, target->leftbytes) == -1 )
+			wipe_error(target, badblocks);
+		target->ptr += target->leftbytes;
+	}
+	_aligned_free(rbuf);
+	print_progress(target, start_time);
 }
 
 /* Query STORAGE_BUS_TYPE of an open disk handle */
@@ -790,7 +620,7 @@ int ata_secure_erase(HANDLE h, const USHORT *id) {
 
 /*
  * Firmware flash wipe for SATA/NVMe (like hdparm secure-erase / nvme sanitize).
- * Returns 0 on success, -1 if unavailable (caller should fall back to selective wipe).
+ * Returns 0 on success, -1 if unavailable. Used only with -f (no silent fallback).
  */
 int flash_secure_erase(target_t *target) {
 	STORAGE_BUS_TYPE bus = BusTypeUnknown;
@@ -879,16 +709,16 @@ int main(int argc, char **argv) {
 	config_t conf;	// options for wipe process
 	conf.bs = 4096; // default block size on normal = selective wipe
 	badblocks_t badblocks;	// to abort after n bad blocks
-	int todo = 0;	// 0 = SE then selective, 1 = all 0x00, 2 = 2pass, 3 = verify, 4 = guess
-	int nthreads = default_workers();	// parallel workers for wipe/verify
+	int todo = 0;	// 0 = selective, 1 = all 0x00, 2 = 2pass, 3 = verify, 4 = guess, 5 = firmware SE
 	time_t start_time;	// to measure
-	char *barg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL, *targ = NULL;
-	while ((opt = getopt(argc, argv, "ab:e:g:m:o:r:t:vx")) != -1)	// command line arguments
+	char *barg = NULL, *earg = NULL, *garg = NULL, *marg = NULL, *oarg = NULL, *rarg = NULL;
+	while ((opt = getopt(argc, argv, "ab:e:fg:m:o:r:vx")) != -1)	// command line arguments
 		switch (opt) {
-			case 'a': if ( todo == 0 ) { todo = 1; conf.bs = 65536; break; }
+			case 'a': if ( todo == 0 ) { todo = 1; break; }	/* default bs stays 4096 */
 			case 'x': if ( todo == 0 ) { todo = 2; conf.bs = 65536; break; }
 			case 'v': if ( todo == 0 ) { todo = 3; conf.bs = 65536; break; }
 			case 'g': if ( todo == 0 ) { todo = 4; conf.bs = 65536; garg = optarg; break; }
+			case 'f': if ( todo == 0 ) { todo = 5; break; }
 				fprintf(stderr, "Error: too many arguments\n");
 				exit(1);
 			case 'b': barg = optarg; break;	// get blocksize
@@ -896,7 +726,6 @@ int main(int argc, char **argv) {
 			case 'm': marg = optarg; break;	// get value for max bad blocks
 			case 'o': oarg = optarg; break;	// get value for offset from the beginning of target
 			case 'r': rarg = optarg; break;	// get value for max retries
-			case 't': targ = optarg; break;	// worker threads
 			case '?': fprintf(stderr, "Error: unknown option -%c, try zd-win.exe -h for help\n", optopt);
 				exit(1);
 			default: help(1);
@@ -909,8 +738,9 @@ int main(int argc, char **argv) {
 	conf.btg = uint_arg(garg, 'g');	// number of blocks to check for guessing option -g
 	int bvalue = uint_arg(barg, 'b');
 	if ( bvalue > 0 ) {
-		if ( bvalue < 4096 || bvalue > 1048576 || bvalue % 4096 != 0 ) {
-			fprintf(stderr, "Error: block size has to be n * 4096, >=4096 and <=1048576\n");
+		if ( bvalue < MIN_BS || bvalue > MAX_BS || bvalue % MIN_BS != 0 ) {
+			fprintf(stderr, "Error: block size has to be n * %d, >=%d and <=%d\n",
+				MIN_BS, MIN_BS, MAX_BS);
 			exit(1);
 		}
 		conf.bs = bvalue;
@@ -923,17 +753,6 @@ int main(int argc, char **argv) {
 	if ( badblocks.max < 0 ) badblocks.max = 200;	// default
 	badblocks.retry = uint_arg(rarg, 'r');	// max retries for read/write operations
 	if ( badblocks.retry < 0 ) badblocks.retry = 200;	// default
-	{
-		int tvalue = uint_arg(targ, 't');
-		if ( tvalue == 0 ) {
-			fprintf(stderr, "Error: -t needs at least 1 thread\n");
-			exit(1);
-		}
-		if ( tvalue > 0 ) {
-			if ( tvalue > MAX_WORKERS ) tvalue = MAX_WORKERS;
-			nthreads = tvalue;
-		}
-	}
 	target.offset = ull_arg(oarg, 'o');	// byte offset to start
 	if ( target.offset < 0 ) target.offset = 0;	// default
 	if ( target.offset % 4096 != 0 ) {
@@ -956,13 +775,13 @@ int main(int argc, char **argv) {
 			FILE_FLAG_NO_BUFFERING,
 			NULL
 		); else
-		target.file = CreateFile(	// wipe / secure-erase (+ selective fallback)
+		target.file = CreateFile(	/* wipe: NO_BUFFERING, no WRITE_THROUGH (flush at end) */
 			target.path,
 			FILE_READ_DATA | FILE_WRITE_DATA,
 			FILE_SHARE_READ | FILE_SHARE_WRITE,
 			NULL,
 			OPEN_EXISTING,
-			FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
+			FILE_FLAG_NO_BUFFERING,
 			NULL
 		);
 	if ( target.file == INVALID_HANDLE_VALUE ) {
@@ -1021,7 +840,7 @@ int main(int argc, char **argv) {
 	reset_badblocks(&badblocks);
 	memset(conf.block, conf.value, conf.bs);
 	time(&start_time);
-	/* Pattern buffer must be sector-aligned for FILE_FLAG_NO_BUFFERING workers */
+	/* Pattern buffer must be sector-aligned for FILE_FLAG_NO_BUFFERING */
 	{
 		BYTE *aligned = (BYTE *)_aligned_malloc((size_t)conf.bs, 4096);
 		if ( !aligned ) {
@@ -1033,27 +852,27 @@ int main(int argc, char **argv) {
 		conf.block = aligned;
 	}
 	switch (todo) {
-		case 0:	// firmware SE first, then selective overwrite with 0x00
-			printf("Default wipe of");
+		case 0:	// selective overwrite with 0x00
+			printf("Selective overwrite with 0x00 of");
 			print_parameters(&target, &conf);
-			printf("Step 1/2: trying firmware secure erase / sanitize...\n");
-			fflush(stdout);
-			if ( flash_secure_erase(&target) == 0 ) {
-				printf("Done, firmware secure erase / sanitize\n");
-				break;
-			}
-			printf("Step 2/2: firmware erase unavailable — selective overwrite of non-empty pages with 0x00\n");
-			fflush(stdout);
-			reset_pointer(&target);
-			reset_badblocks(&badblocks);
-			time(&start_time);
-			wipe_selective(&target, &conf, &badblocks, start_time, nthreads);
+			wipe_selective(&target, &conf, &badblocks, start_time);
 			printf("\nDone, selective wipe with 0x00");
+			break;
+		case 5:	// firmware secure erase / sanitize only (-f)
+			printf("Firmware secure erase / sanitize of");
+			print_parameters(&target, &conf);
+			fflush(stdout);
+			if ( flash_secure_erase(&target) != 0 ) {
+				fprintf(stderr, "Error: firmware secure erase / sanitize failed\n");
+				close_target(&target);
+				exit(1);
+			}
+			printf("Done, firmware secure erase / sanitize\n");
 			break;
 		case 1:	// wipe all blocks (-a)
 			printf("Full overwrite with 0x00 of");
 			print_parameters(&target, &conf);
-			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
+			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, full overwrite with 0x00");
 			break;
 		case 2:	// 2-pass wipe (-x)
@@ -1061,7 +880,7 @@ int main(int argc, char **argv) {
 			print_parameters(&target, &conf);
 			printf("Wipe pass 1 of 2: random bytes\n");
 			for (int i=0; i<conf.bs; i++) conf.block[i] = (BYTE)rand();
-			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
+			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\n1st pass (random)");
 			print_proc_time(start_time);
 			if ( badblocks.read + badblocks.write + badblocks.diff > 0 ) {
@@ -1075,13 +894,13 @@ int main(int argc, char **argv) {
 			time(&start_time);
 			memset(conf.block, conf.value, conf.bs);
 			printf("Wipe pass 2 of 2: overwrite with 0x00\n");
-			wipe_all(&target, &conf, &badblocks, start_time, nthreads);
+			wipe_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, 2nd pass (0x00)");
 			break;
 		case 3:	// verify (-v)
 			printf("Verifying all bytes are 0x00 in");
 			print_parameters(&target, &conf);
-			verify_all(&target, &conf, &badblocks, start_time, nthreads);
+			verify_all(&target, &conf, &badblocks, start_time);
 			printf("\nDone, verification");
 			break;
 		case 4:	// guess (-g)
