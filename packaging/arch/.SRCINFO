@@ -1,0 +1,21 @@
+pkgbase = wiper-git
+	pkgdesc = Secure drive wipe TUI and CLI (dangerous: erases data without undo)
+	pkgver = 2.0.0.2026.12.01.r46.g5f62908
+	pkgrel = 1
+	url = https://codeberg.org/markusthilo/Wiper
+	arch = x86_64
+	license = MIT
+	makedepends = git
+	makedepends = gcc
+	depends = util-linux
+	optdepends = parted: create GPT/MBR after wipe (wiper TUI)
+	optdepends = dosfstools: FAT32 filesystem after wipe
+	optdepends = exfatprogs: exFAT filesystem after wipe
+	optdepends = ntfs-3g: NTFS filesystem after wipe
+	optdepends = e2fsprogs: ext4 filesystem after wipe
+	provides = wiper
+	conflicts = wiper
+	source = Wiper::git+https://codeberg.org/markusthilo/Wiper.git
+	sha256sums = SKIP
+
+pkgname = wiper-git

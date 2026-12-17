@@ -1,0 +1,46 @@
+# Maintainer: Markus Thilo <markus.thilo@proton.me>
+# AUR package: wiper-git
+# Publish when ready: ./packaging/arch/push-aur.sh
+# Dry run: ./packaging/arch/push-aur.sh --dry-run
+
+pkgname=wiper-git
+pkgver=2.0.0.2026.12.01.r46.g5f62908
+pkgrel=1
+pkgdesc='Secure drive wipe TUI and CLI (dangerous: erases data without undo)'
+arch=('x86_64')
+url='https://codeberg.org/markusthilo/Wiper'
+license=('MIT')
+depends=('util-linux')
+makedepends=('git' 'gcc')
+optdepends=(
+	'parted: create GPT/MBR after wipe (wiper TUI)'
+	'dosfstools: FAT32 filesystem after wipe'
+	'exfatprogs: exFAT filesystem after wipe'
+	'ntfs-3g: NTFS filesystem after wipe'
+	'e2fsprogs: ext4 filesystem after wipe'
+)
+provides=('wiper')
+conflicts=('wiper')
+source=("Wiper::git+https://codeberg.org/markusthilo/Wiper.git")
+sha256sums=('SKIP')
+
+pkgver() {
+	cd Wiper
+	local ver
+	ver=$(sed -n 's/^const char \*VERSION = "\([^"]*\)";.*/\1/p' zd.c | head -n1)
+	ver=${ver//_/.}
+	ver=${ver//-/.}
+	printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+	cd Wiper
+	./make-bin.sh
+}
+
+package() {
+	cd Wiper
+	DESTDIR="$pkgdir" PREFIX=/usr ./install-linux.sh
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 DISCLAIMER "$pkgdir/usr/share/licenses/$pkgname/DISCLAIMER"
+}

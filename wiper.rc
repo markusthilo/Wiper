@@ -1,0 +1,4 @@
+#define IDI_APPICON 101
+IDI_APPICON ICON "appicon.ico"
+
+1 24 "wiper.manifest"
